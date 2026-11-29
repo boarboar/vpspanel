@@ -41,11 +41,16 @@ class ButtonInput {
     bool candidate = false;         // latest sampled level
     bool stable = false;            // debounced level
     uint32_t candidateSinceMs = 0;  // when candidate last changed
+    uint32_t stableSinceMs = 0;     // when the stable level last changed
   };
 
   static constexpr uint8_t kButtonCount = 3;
   static constexpr uint32_t kSamplePeriodMs = 2;
   static constexpr uint32_t kDebounceMs = 20;
+  // Two buttons only form the A+B chord when they were pressed within this
+  // window. Holding A and pressing B later must report B normally instead of
+  // silently turning the pair into a chord.
+  static constexpr uint32_t kChordWindowMs = 100;
 
   // FreeRTOS entry point and the sampler it runs; the sampler is also called
   // from poll() if the task could not be started.

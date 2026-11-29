@@ -55,7 +55,7 @@ class TftDashboard {
  private:
 #if VPSPANEL_HAS_DISPLAY
   static constexpr size_t kServersPerPage = 4;
-  static constexpr size_t kSystemInfoRows = 7;
+  static constexpr size_t kSystemInfoRows = 8;
 
   enum class View : uint8_t {
     Splash,
@@ -115,8 +115,9 @@ class TftDashboard {
     TextField cores;  // "8 cores"
     TextField mem;
     TextField disk;
-    TextField info;      // SSH state: uptime or failure summary
+    TextField info;      // SSH state or failure summary
     TextField pingInfo;  // PING state: RTT or failure summary
+    TextField uptime;    // server uptime from /proc/uptime
     int cpuBarFilled = -1;
     uint16_t cpuBarColor = 0;
     int barFilled = -1;
@@ -163,6 +164,7 @@ class TftDashboard {
   void moveSystemMenu(int delta);
   void activateSystemMenu();
   void drawSystemMenu();
+  void drawSystemMenuRow(uint8_t index);
 
   void openSystemInfo();
   void closeSystemInfo();

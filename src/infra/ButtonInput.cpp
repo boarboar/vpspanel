@@ -50,6 +50,7 @@ void ButtonInput::begin() {
     // press. It has to be released and pressed again to generate an event.
     state.candidate = state.stable = readPressed(pin);
     state.candidateSinceMs = now;
+    state.stableSinceMs = now;
   }
 
   initialized_ = true;
@@ -111,6 +112,7 @@ void ButtonInput::sample() {
     if (state.candidate != state.stable &&
         (now - state.candidateSinceMs) >= kDebounceMs) {
       state.stable = state.candidate;
+      state.stableSinceMs = now;
       if (state.stable) {
         pressed |= roleFor(i);
       }
@@ -120,10 +122,15 @@ void ButtonInput::sample() {
   }
 
   // The physical A and B buttons held together are a single chord event, not
-  // two normal presses. The roles they map to depend on the B/C swap, so derive
-  // the mask from the physical pin order instead of assuming logical A+B.
+  // two normal presses. Only a near-simultaneous press counts: if A has been
+  // held for longer, a later B press is a normal B press. This keeps B
+  // responsive while navigating with the other button.
   const uint8_t chordRoles = roleFor(0) | roleFor(1);
-  if ((stableRoles & chordRoles) == chordRoles) {
+  const int32_t pressDelta = static_cast<int32_t>(buttons_[0].stableSinceMs) -
+                             static_cast<int32_t>(buttons_[1].stableSinceMs);
+  const bool chordTogether = pressDelta <= static_cast<int32_t>(kChordWindowMs) &&
+                             pressDelta >= -static_cast<int32_t>(kChordWindowMs);
+  if ((stableRoles & chordRoles) == chordRoles && chordTogether) {
     if (!chordActive_) {
       chordActive_ = true;
       pressed |= kChordAB;

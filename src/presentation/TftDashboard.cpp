@@ -89,7 +89,8 @@ constexpr int kDetailBarW = 300;
 constexpr int kDetailBarH = 6;
 constexpr int kDetailGaugeDY = 31;
 constexpr int kDetailInfoLine1Y = 204;
-constexpr int kDetailInfoLine2Y = 216;
+constexpr int kDetailInfoLine2Y = 214;
+constexpr int kDetailInfoLine3Y = 224;
 
 // Ping state shares the endpoint row of the identity section.
 constexpr int kDetailPingClearX = kScreenW - 114;
@@ -98,6 +99,7 @@ constexpr int kDetailEndpointMaxWidth = 190;
 
 static_assert(kDetailInfoY + kDetailSectionH <= kScreenH, "detail sections must fit");
 static_assert(kDetailGaugeDY + kDetailBarH < kDetailSectionH, "detail bars must fit");
+static_assert(kDetailInfoLine3Y + 8 <= kScreenH, "detail info lines must fit");
 
 // System menu layout: one full-width row per item, with the instructions in
 // the footer.
@@ -116,22 +118,26 @@ constexpr uint8_t kMenuReboot = 3;
 constexpr uint8_t kMenuFactoryReset = 4;
 constexpr uint8_t kMenuItemCount = 5;
 
+const char* const kMenuLabels[kMenuItemCount] = {
+    "Close", "Info", "Settings", "Reboot", "Factory reset"};
+
 static_assert(kMenuFirstY + (kMenuItemCount - 1) * (kMenuRowH + kMenuGap) + kMenuRowH <=
                   kScreenH,
               "system menu items must fit on screen");
 
 // System info screen: a label/value row per metric, with the back hint in the
-// footer. Seven rows fit between the header and the footer.
+// footer. Eight rows fit between the header and the footer; the tighter row
+// step keeps the extra uptime row on screen without moving to two columns.
 constexpr int kInfoHeaderH = 28;
 constexpr int kInfoRowX = 10;
 constexpr int kInfoRowW = kScreenW - 20;
-constexpr int kInfoFirstY = 32;
-constexpr int kInfoRowH = 24;
-constexpr int kInfoRowStep = 27;
+constexpr int kInfoFirstY = 30;
+constexpr int kInfoRowH = 20;
+constexpr int kInfoRowStep = 23;
 constexpr int kInfoLabelW = 120;
 constexpr int kInfoFooterY = 220;
 
-static_assert(kInfoFirstY + (7 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
+static_assert(kInfoFirstY + (8 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
               "system info rows must fit above the footer");
 
 int cardY(size_t slot) {
@@ -400,11 +406,17 @@ void TftDashboard::update() {
     return;
   }
 
-  // The system menu is static apart from its selection highlight.
+  // The system menu is static apart from its selection highlight. Only the
+  // deselected and newly selected rows are repainted when the selection moves;
+  // the header, the other rows and the footer are left untouched.
   if (view_ == View::SystemMenu) {
-    if (!menuDrawn_ || menuSelection_ != menuDrawnSelection_) {
+    if (!menuDrawn_) {
       drawSystemMenu();
       menuDrawn_ = true;
+      menuDrawnSelection_ = menuSelection_;
+    } else if (menuSelection_ != menuDrawnSelection_) {
+      drawSystemMenuRow(menuDrawnSelection_);
+      drawSystemMenuRow(menuSelection_);
       menuDrawnSelection_ = menuSelection_;
     }
     return;
@@ -864,8 +876,9 @@ void TftDashboard::handleButtons(uint32_t now) {
   }
 
   if (view_ == View::SystemInfo) {
-    // B returns to the system menu.
-    if (pressed & ButtonInput::kButtonB) closeSystemInfo();
+    // Physical B returns to the system menu. With the B/C swap this is the
+    // logical C role, matching the other screens.
+    if (pressed & ButtonInput::kButtonC) closeSystemInfo();
     return;
   }
 
@@ -994,7 +1007,8 @@ void TftDashboard::closeSystemInfo() {
 
 void TftDashboard::drawSystemInfoFrame() {
   static const char* const kLabels[kSystemInfoRows] = {
-      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp", "SSID", "WiFi MAC", "IP address"};
+      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp",
+      "Uptime",   "SSID",       "WiFi MAC",   "IP address"};
 
   tft_.fillScreen(kPanel);
   tft_.fillRect(0, 0, kScreenW, kInfoHeaderH, kBg);
@@ -1008,7 +1022,7 @@ void TftDashboard::drawSystemInfoFrame() {
 
     tft_.setTextDatum(TL_DATUM);
     tft_.setTextColor(kMuted, kPanel);
-    tft_.drawString(kLabels[i], kInfoRowX, y + 8, 1);
+    tft_.drawString(kLabels[i], kInfoRowX, y + 6, 1);
 
     tft_.drawFastHLine(kInfoRowX, y + kInfoRowH, kInfoRowW, kLine);
   }
@@ -1026,14 +1040,15 @@ void TftDashboard::renderSystemInfo() {
   values[1] = formatBytes(ESP.getFreeSketchSpace());
   values[2] = psramSize > 0 ? formatBytes(ESP.getFreePsram()) : "none";
   values[3] = String(temperatureRead(), 1) + " C";
-  values[4] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "not connected";
-  values[5] = WiFi.macAddress();
-  values[6] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "-";
+  values[4] = formatUptime(millis() / 1000.0f);
+  values[5] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "not connected";
+  values[6] = WiFi.macAddress();
+  values[7] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "-";
 
   for (size_t i = 0; i < kSystemInfoRows; ++i) {
     const int y = kInfoFirstY + static_cast<int>(i) * kInfoRowStep;
     drawField(infoValues_[i], ellipsize(tft_, values[i], 2, kScreenW - 20 - kInfoLabelW),
-              kInfoRowX + kInfoLabelW, y + 4, 2, kText, kScreenW - 10);
+              kInfoRowX + kInfoLabelW, y + 2, 2, kText, kScreenW - 10);
   }
 }
 
@@ -1287,9 +1302,6 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
     case HealthLevel::Ok:
       sshInfo = "SSH: OK";
-      if (!isnan(metrics.uptimeSec)) {
-        sshInfo += " - uptime " + formatUptime(metrics.uptimeSec);
-      }
       sshInfoColor = kText;
       break;
     default:
@@ -1297,6 +1309,15 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
                 metrics.error;
       sshInfoColor = healthColor(sshLevel);
       break;
+  }
+
+  String uptimeInfo;
+  uint16_t uptimeInfoColor = kMuted;
+  if (!isnan(metrics.uptimeSec)) {
+    uptimeInfo = "UPTIME: " + formatUptime(metrics.uptimeSec);
+    uptimeInfoColor = kText;
+  } else {
+    uptimeInfo = "UPTIME: n/a";
   }
 
   String pingInfo;
@@ -1322,14 +1343,13 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
             kDetailInfoLine1Y, 1, sshInfoColor, kScreenW - 10);
   drawField(detail_.pingInfo, ellipsize(tft_, pingInfo, 1, kScreenW - 20), 10,
             kDetailInfoLine2Y, 1, pingInfoColor, kScreenW - 10);
+  drawField(detail_.uptime, ellipsize(tft_, uptimeInfo, 1, kScreenW - 20), 10,
+            kDetailInfoLine3Y, 1, uptimeInfoColor, kScreenW - 10);
 
   tft_.endWrite();
 }
 
 void TftDashboard::drawSystemMenu() {
-  static const char* const kLabels[kMenuItemCount] = {
-      "Close", "Info", "Settings", "Reboot", "Factory reset"};
-
   tft_.fillScreen(kPanel);
   tft_.fillRect(0, 0, kScreenW, kMenuHeaderH, kBg);
 
@@ -1337,27 +1357,30 @@ void TftDashboard::drawSystemMenu() {
   tft_.setTextColor(kAccent, kBg);
   tft_.drawString("SYSTEM MENU", 8, 5, 2);
 
-  for (uint8_t i = 0; i < kMenuItemCount; ++i) {
-    const int y = kMenuFirstY + static_cast<int>(i) * (kMenuRowH + kMenuGap);
-    const bool selected = i == menuSelection_;
-    const uint16_t background = selected ? kPanel2 : kPanel;
-
-    tft_.fillRoundRect(kMenuX, y, kMenuW, kMenuRowH, 6, background);
-    tft_.drawRoundRect(kMenuX, y, kMenuW, kMenuRowH, 6,
-                       selected ? kSelected : kLine);
-
-    if (selected) {
-      tft_.fillRect(kMenuX + 6, y + 8, 4, kMenuRowH - 16, kSelected);
-    }
-
-    tft_.setTextDatum(TL_DATUM);
-    tft_.setTextColor(selected ? kSelected : kText, background);
-    tft_.drawString(kLabels[i], kMenuX + 16, y + 6, 2);
-  }
+  for (uint8_t i = 0; i < kMenuItemCount; ++i) drawSystemMenuRow(i);
 
   tft_.setTextDatum(TL_DATUM);
   tft_.setTextColor(kMuted, kPanel);
   tft_.drawString("A/C: move   B: select", kMenuX, kMenuFooterY, 1);
+}
+
+void TftDashboard::drawSystemMenuRow(uint8_t index) {
+  const int y = kMenuFirstY + static_cast<int>(index) * (kMenuRowH + kMenuGap);
+  const bool selected = index == menuSelection_;
+  const uint16_t background = selected ? kPanel2 : kPanel;
+
+  // Repainting the row rectangle covers the old fill, border and selection
+  // marker, so switching the highlight never touches the rest of the menu.
+  tft_.fillRoundRect(kMenuX, y, kMenuW, kMenuRowH, 6, background);
+  tft_.drawRoundRect(kMenuX, y, kMenuW, kMenuRowH, 6, selected ? kSelected : kLine);
+
+  if (selected) {
+    tft_.fillRect(kMenuX + 6, y + 8, 4, kMenuRowH - 16, kSelected);
+  }
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(selected ? kSelected : kText, background);
+  tft_.drawString(kMenuLabels[index], kMenuX + 16, y + 6, 2);
 }
 
 #else  // !VPSPANEL_HAS_DISPLAY

@@ -305,6 +305,15 @@ void displayTask(void*) {
 
 void setup() {
   Serial.begin(115200);
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+  // The USB Serial/JTAG CDC write blocks for up to ~2 s when the host stops
+  // reading (for example, when no serial monitor is open). The system-menu
+  // actions log from the display task, so that backpressure looked like a
+  // delayed button press. Logging is best-effort: drop output instead of
+  // stalling the UI.
+  Serial.setTxTimeoutMs(0);
+#endif
   delay(300);
   esp_bt_controller_disable();
 

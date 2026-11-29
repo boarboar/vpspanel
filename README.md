@@ -120,9 +120,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
 - A full-screen per-server detail view with four stacked sections: the identity
   block (name, state, endpoint and ping reachability/RTT), CPU (usage with a
   bar, load average and core count), memory, disk (used/total/percentage with a
-  bar, like memory) and info. The info section shows the host uptime while the
-  SSH poll is healthy, plus one line each for SSH and ping with the number of
-  consecutive failed attempts and the last error when they fail.
+  bar, like memory) and info. The info section shows one line each for SSH,
+  ping (with consecutive failure count and last error) and server uptime.
   Opened from Selection mode with button C.
 
 ### Buttons
@@ -138,12 +137,13 @@ if the GPIO 2 button lead is long, add an external 10k pull-up to 3V3.
 | C      | GPIO 2   | Selection mode: next card; setup screen: next key; system menu: next item |
 | common | GND      |                                                              |
 
-Pressing **A+B** together on the dashboard or detail screen opens the system
-menu. Its items are **Close**, **Info**, **Settings**, **Reboot** and **Factory
-reset**. **Close** returns to the dashboard, **Info** opens a system information
-screen (free RAM, free flash, PSRAM, chip temperature, SSID, MAC and IP
-address; B returns to the menu), and **Reboot** restarts the board. Settings and
-Factory reset are not implemented yet.
+Pressing **A+B** together (within about 100 ms) on the dashboard or detail
+screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
+**Reboot** and **Factory reset**. **Close** returns to the dashboard, **Info**
+opens a system information screen (free RAM, free flash, PSRAM, chip
+temperature, uptime, SSID, MAC and IP address; B returns to the menu), and
+**Reboot** restarts the board. Settings and Factory reset are not implemented
+yet.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in
 `src/config/input_config.h`): the reliable GPIO 1 button performs the C actions,
