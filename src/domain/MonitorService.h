@@ -12,6 +12,7 @@
 #include "domain/IMetricsProvider.h"
 #include "domain/IPingProvider.h"
 #include "domain/PingResult.h"
+#include "domain/RttWindow.h"
 #include "domain/ServerConfig.h"
 #include "domain/ServerMetrics.h"
 #include "domain/ServerRegistry.h"
@@ -102,6 +103,7 @@ class MonitorService {
   mutable SemaphoreHandle_t mutex_ = nullptr;
   std::map<String, ServerMetrics> metrics_;
   std::map<String, PingResult> pings_;
+  std::map<String, RttWindow> rttWindows_;
 
   std::atomic<bool> immediateRequest_{false};
   std::atomic<bool> polling_{false};

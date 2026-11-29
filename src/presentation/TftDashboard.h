@@ -117,6 +117,7 @@ class TftDashboard {
     TextField disk;
     TextField info;      // SSH state or failure summary
     TextField pingInfo;  // PING state: RTT or failure summary
+    TextField avgRtt;    // rolling one hour average RTT
     TextField uptime;    // server uptime from /proc/uptime
     int cpuBarFilled = -1;
     uint16_t cpuBarColor = 0;

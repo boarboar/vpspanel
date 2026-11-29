@@ -163,6 +163,11 @@ void MonitorService::pingAll() {
             previous == pings_.end() ? 0 : previous->second.consecutiveFailures;
         ping.consecutiveFailures = failures < 255 ? failures + 1 : 255;
       }
+
+      RttWindow& window = rttWindows_[server.id];
+      if (ping.reachable) window.add(ping.polledAtMs, ping.rttMs);
+      ping.avgRtt1h = window.averageMs(ping.polledAtMs);
+
       pings_[server.id] = ping;
     }
 
@@ -186,6 +191,13 @@ void MonitorService::pingAll() {
         ++it;
       }
     }
+    for (auto it = rttWindows_.begin(); it != rttWindows_.end();) {
+      if (knownIds.count(it->first) == 0) {
+        it = rttWindows_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   lastPingCycleAtMs_ = markMillis();
@@ -196,6 +208,7 @@ void MonitorService::pingAll() {
 
 std::vector<MonitorService::Snapshot> MonitorService::snapshots() const {
   const std::vector<ServerConfig> servers = registry_.servers();
+  const uint32_t now = millis();
   std::vector<Snapshot> result;
   result.reserve(servers.size());
 
@@ -212,6 +225,13 @@ std::vector<MonitorService::Snapshot> MonitorService::snapshots() const {
     auto pingIt = pings_.find(server.id);
     if (pingIt != pings_.end()) {
       snapshot.ping = pingIt->second;
+    }
+
+    // Recompute the window average at read time so it keeps sliding even when
+    // no new probes arrive (Wi-Fi down, server paused, ...).
+    auto windowIt = rttWindows_.find(server.id);
+    if (windowIt != rttWindows_.end()) {
+      snapshot.ping.avgRtt1h = windowIt->second.averageMs(now);
     }
 
     result.push_back(snapshot);

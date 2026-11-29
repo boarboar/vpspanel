@@ -101,7 +101,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
 
 - Header: title plus the device IP (or `WiFi offline`).
 - Four server cards per page: name with `host:port` in brackets, ping state and
-  RTT (`OK 12ms` / `DOWN`), state chip (`OK` / `ERROR` / `WAIT`), and
+  RTT (`OK 12ms` / `DOWN`), the rolling one hour average RTT in round brackets
+  (`OK 12ms (14ms)`), state chip (`OK` / `ERROR` / `WAIT`), and
   three usage gauges for CPU, memory and disk. Each gauge fills red for the used
   part and green for the free part, with the percentage written on it in white.
   After a successful poll, a single failed SSH or ping poll keeps the `OK` label
@@ -121,7 +122,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   block (name, state, endpoint and ping reachability/RTT), CPU (usage with a
   bar, load average and core count), memory, disk (used/total/percentage with a
   bar, like memory) and info. The info section shows one line each for SSH,
-  ping (with consecutive failure count and last error) and server uptime.
+  ping (with consecutive failure count and last error), the rolling one hour
+  average RTT (`1hr avg`) and server uptime.
   Opened from Selection mode with button C.
 
 ### Buttons

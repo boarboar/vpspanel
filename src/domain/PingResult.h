@@ -21,4 +21,5 @@ struct PingResult {
   bool everReachable = false;
 
   uint32_t polledAtMs = 0;  // millis() when the probe finished
+  float avgRtt1h = NAN;     // rolling one hour average of successful RTTs
 };

@@ -48,17 +48,20 @@ constexpr int kGaugeCount = 3;
 // First row of a card: title on the left, then the ping state and the SSH
 // state. Ping and chip use font 1, which keeps nearly the full card width for
 // the title while still fitting at the right edge. The ping state is left
-// aligned at a fixed x so every value ("OK 12ms", "OK", "DOWN", ...) lines up
-// horizontally across cards.
-constexpr int kCardPingX = kCardW - 118;
-constexpr int kCardPingW = 56;
+// aligned at a fixed x so every value ("OK 12ms (14ms)", "OK", "DOWN", ...)
+// lines up horizontally across cards. The wide ping field leaves room for the
+// one hour average in round brackets after the current RTT.
+constexpr int kCardPingX = kCardW - 174;
+constexpr int kCardPingW = 110;
 constexpr int kCardChipClearX = kCardW - 54;
 constexpr int kCardChipClearW = 44;
-constexpr int kCardTitleMaxWidth = kCardW - 136;
+constexpr int kCardTitleMaxWidth = kCardPingX - 14;
 
 static_assert(kGaugeLabelY >= 20, "gauge labels must stay below the title row");
 static_assert(kGaugeY + kGaugeH <= kCardH - 2, "usage gauges must fit inside a card");
 static_assert(kCardTitleMaxWidth > 100, "the card title needs a usable width");
+static_assert(kCardPingX + kCardPingW <= kCardChipClearX,
+              "the ping field must not overlap the SSH chip");
 
 // How often the panel contents are re-evaluated. Actual SPI traffic only
 // happens for fields whose value or colour changed in the meantime.
@@ -74,23 +77,25 @@ constexpr uint32_t kDetailRefreshMs = 250;
 constexpr uint32_t kSplashResumeHoldMs = 2000;
 
 // Detail screen layout: a compact identity block, then four stacked sections
-// (CPU, memory, disk, info), each with a small title and a value row.
+// (CPU, memory, disk, info), each with a small title and a value row. The info
+// section is last and uses the remaining height for four text lines.
 constexpr int kDetailHeaderH = 28;
 constexpr int kDetailIdentityDividerY = 70;
 constexpr int kDetailCpuY = 72;
-constexpr int kDetailMemY = 112;
-constexpr int kDetailDiskY = 152;
-constexpr int kDetailInfoY = 192;
-constexpr int kDetailSectionH = 40;
+constexpr int kDetailMemY = 110;
+constexpr int kDetailDiskY = 148;
+constexpr int kDetailInfoY = 186;
+constexpr int kDetailSectionH = 38;
 constexpr int kDetailTitleDY = 4;
-constexpr int kDetailValueDY = 14;
+constexpr int kDetailValueDY = 13;
 constexpr int kDetailBarX = 10;
 constexpr int kDetailBarW = 300;
-constexpr int kDetailBarH = 6;
-constexpr int kDetailGaugeDY = 31;
-constexpr int kDetailInfoLine1Y = 204;
-constexpr int kDetailInfoLine2Y = 214;
-constexpr int kDetailInfoLine3Y = 224;
+constexpr int kDetailBarH = 5;
+constexpr int kDetailGaugeDY = 30;
+constexpr int kDetailInfoLine1Y = 199;
+constexpr int kDetailInfoLine2Y = 209;
+constexpr int kDetailInfoLine3Y = 219;
+constexpr int kDetailInfoLine4Y = 229;
 
 // Ping state shares the endpoint row of the identity section.
 constexpr int kDetailPingClearX = kScreenW - 114;
@@ -99,7 +104,7 @@ constexpr int kDetailEndpointMaxWidth = 190;
 
 static_assert(kDetailInfoY + kDetailSectionH <= kScreenH, "detail sections must fit");
 static_assert(kDetailGaugeDY + kDetailBarH < kDetailSectionH, "detail bars must fit");
-static_assert(kDetailInfoLine3Y + 8 <= kScreenH, "detail info lines must fit");
+static_assert(kDetailInfoLine4Y + 8 <= kScreenH, "detail info lines must fit");
 
 // System menu layout: one full-width row per item, with the instructions in
 // the footer.
@@ -288,9 +293,10 @@ const char* sshLabel(HealthLevel level) {
   }
 }
 
-// Compact first-row form: "OK 12ms", "DOWN", "..." while waiting, "n/a" when
-// the server is paused. During the first two failures the last known state is
-// still "OK", only its colour changes.
+// Compact first-row form: "OK 12ms (14ms)", "DOWN", "..." while waiting, "n/a"
+// when the server is paused. During the first two failures the last known state
+// is still "OK", only its colour changes. The value in round brackets is the
+// rolling one hour average RTT.
 void formatPingShort(const PingResult& ping, bool enabled, String& text, uint16_t& color) {
   const HealthLevel level = healthLevel(enabled, ping.valid, ping.reachable,
                                         ping.everReachable, ping.consecutiveFailures);
@@ -304,6 +310,16 @@ void formatPingShort(const PingResult& ping, bool enabled, String& text, uint16_
     case HealthLevel::Error: text = "DOWN"; break;
   }
   color = healthColor(level);
+
+  // Only meaningful states show the historical average; paused/waiting hosts
+  // have nothing to average yet.
+  const bool showAverage =
+      !isnan(ping.avgRtt1h) &&
+      (level == HealthLevel::Ok || level == HealthLevel::Warn1 ||
+       level == HealthLevel::Warn2 || level == HealthLevel::Error);
+  if (showAverage) {
+    text += " (" + formatRtt(ping.avgRtt1h) + "ms)";
+  }
 }
 
 // Detail-section form: "PING 12 ms", "PING DOWN", ...
@@ -1287,7 +1303,7 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
     }
   }
 
-  // ---- info: one line each for SSH and ping, including failure counts ----
+  // ---- info: one line each for SSH, ping, average RTT and uptime ----------
   const HealthLevel pingLevel = healthLevel(server.enabled, ping.valid, ping.reachable,
                                             ping.everReachable, ping.consecutiveFailures);
 
@@ -1339,12 +1355,23 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
+  String avgInfo;
+  uint16_t avgInfoColor = kMuted;
+  if (!isnan(ping.avgRtt1h)) {
+    avgInfo = "1hr avg: " + formatRtt(ping.avgRtt1h) + " ms";
+    avgInfoColor = kText;
+  } else {
+    avgInfo = "1hr avg: n/a";
+  }
+
   drawField(detail_.info, ellipsize(tft_, sshInfo, 1, kScreenW - 20), 10,
             kDetailInfoLine1Y, 1, sshInfoColor, kScreenW - 10);
   drawField(detail_.pingInfo, ellipsize(tft_, pingInfo, 1, kScreenW - 20), 10,
             kDetailInfoLine2Y, 1, pingInfoColor, kScreenW - 10);
+  drawField(detail_.avgRtt, ellipsize(tft_, avgInfo, 1, kScreenW - 20), 10,
+            kDetailInfoLine3Y, 1, avgInfoColor, kScreenW - 10);
   drawField(detail_.uptime, ellipsize(tft_, uptimeInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine3Y, 1, uptimeInfoColor, kScreenW - 10);
+            kDetailInfoLine4Y, 1, uptimeInfoColor, kScreenW - 10);
 
   tft_.endWrite();
 }
