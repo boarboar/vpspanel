@@ -361,6 +361,7 @@ void WebDashboard::handleApiMetrics() {
     obj["everSucceeded"] = metrics.everSucceeded;
     obj["error"] = metrics.error;
     obj["failures"] = metrics.consecutiveFailures;
+    obj["availability"] = metrics.availabilityPercent();
     obj["load"] = metrics.load1;
     obj["cpu"] = metrics.cpuPercent;
     obj["memUsed"] = metrics.memUsedMb;

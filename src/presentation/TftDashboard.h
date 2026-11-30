@@ -95,9 +95,10 @@ class TftDashboard {
     CardLayout layout = CardLayout::None;
     TextField name;
     TextField chip;
-    TextField ping;        // "OK 12ms" / "DOWN"
-    GaugeCache gauges[3];  // CPU, MEM, DISK
-    TextField note;        // "waiting for first poll..." / "polling is paused"
+    TextField ping;          // "OK 12ms" / "DOWN"
+    TextField availability;  // "AVAIL 99%" / "AVAIL n/a"
+    GaugeCache gauges[3];    // CPU, MEM, DISK
+    TextField note;          // "waiting for first poll..." / "polling is paused"
     TextField error;
   };
 
@@ -109,10 +110,11 @@ class TftDashboard {
     TextField name;
     TextField chip;
     TextField endpoint;
-    TextField ping;   // reachability and round trip time
-    TextField cpu;    // percentage
-    TextField load;   // "LA 1.24"
-    TextField cores;  // "8 cores"
+    TextField ping;          // reachability and round trip time
+    TextField availability;  // "AVAIL 99%" on the stats row
+    TextField cpu;           // percentage
+    TextField load;          // "LA 1.24"
+    TextField cores;         // "8 cores"
     TextField mem;
     TextField disk;
     TextField info;      // SSH state or failure summary

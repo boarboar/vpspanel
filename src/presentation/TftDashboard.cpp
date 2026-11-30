@@ -44,22 +44,30 @@ constexpr int kGaugeY = 30;
 constexpr int kGaugeH = 10;
 constexpr int kGaugeGap = 6;
 constexpr int kGaugeCount = 3;
+constexpr int kGaugeWidth =
+    (kCardW - 20 - (kGaugeCount - 1) * kGaugeGap) / kGaugeCount;
 
-// First row of a card: title on the left, then the ping state and the SSH
-// state. Ping and chip use font 1, which keeps nearly the full card width for
-// the title while still fitting at the right edge. The ping state is left
-// aligned at a fixed x so every value ("OK 12ms (14ms)", "OK", "DOWN", ...)
+// First row of a card: title on the left, then availability, the ping state and
+// the SSH state. Ping and chip use font 1, which keeps nearly the full card
+// width for the title while still fitting at the right edge. The ping state is
+// left aligned at a fixed x so every value ("OK 12ms (14ms)", "OK", "DOWN", ...)
 // lines up horizontally across cards. The wide ping field leaves room for the
 // one hour average in round brackets after the current RTT.
 constexpr int kCardPingX = kCardW - 174;
 constexpr int kCardPingW = 110;
 constexpr int kCardChipClearX = kCardW - 54;
 constexpr int kCardChipClearW = 44;
-constexpr int kCardTitleMaxWidth = kCardPingX - 14;
+
+// Availability sits on the title row, right-aligned with the CPU gauge. The
+// value alone is shown because the label would leave too little room for the
+// server name; the colour and position identify it.
+constexpr int kCardAvailabilityW = 26;
+constexpr int kCardNameMaxWidth =
+    kGaugeWidth - kCardAvailabilityW - 6;
 
 static_assert(kGaugeLabelY >= 20, "gauge labels must stay below the title row");
 static_assert(kGaugeY + kGaugeH <= kCardH - 2, "usage gauges must fit inside a card");
-static_assert(kCardTitleMaxWidth > 100, "the card title needs a usable width");
+static_assert(kCardNameMaxWidth >= 56, "the card title needs a usable width");
 static_assert(kCardPingX + kCardPingW <= kCardChipClearX,
               "the ping field must not overlap the SSH chip");
 
@@ -78,13 +86,15 @@ constexpr uint32_t kSplashResumeHoldMs = 2000;
 
 // Detail screen layout: a compact identity block, then four stacked sections
 // (CPU, memory, disk, info), each with a small title and a value row. The info
-// section is last and uses the remaining height for four text lines.
+// section is last and uses the remaining height for three text lines. The extra
+// identity line holds availability and the one hour average RTT; the sections
+// below are shifted down by that line.
 constexpr int kDetailHeaderH = 28;
-constexpr int kDetailIdentityDividerY = 70;
-constexpr int kDetailCpuY = 72;
-constexpr int kDetailMemY = 110;
-constexpr int kDetailDiskY = 148;
-constexpr int kDetailInfoY = 186;
+constexpr int kDetailIdentityDividerY = 80;
+constexpr int kDetailCpuY = 82;
+constexpr int kDetailMemY = 120;
+constexpr int kDetailDiskY = 158;
+constexpr int kDetailInfoY = 196;
 constexpr int kDetailSectionH = 38;
 constexpr int kDetailTitleDY = 4;
 constexpr int kDetailValueDY = 13;
@@ -92,19 +102,21 @@ constexpr int kDetailBarX = 10;
 constexpr int kDetailBarW = 300;
 constexpr int kDetailBarH = 5;
 constexpr int kDetailGaugeDY = 30;
-constexpr int kDetailInfoLine1Y = 199;
-constexpr int kDetailInfoLine2Y = 209;
-constexpr int kDetailInfoLine3Y = 219;
-constexpr int kDetailInfoLine4Y = 229;
+constexpr int kDetailStatsY = 70;
+constexpr int kDetailInfoLine1Y = 209;
+constexpr int kDetailInfoLine2Y = 219;
+constexpr int kDetailInfoLine3Y = 229;
 
 // Ping state shares the endpoint row of the identity section.
 constexpr int kDetailPingClearX = kScreenW - 114;
 constexpr int kDetailPingClearW = 104;
 constexpr int kDetailEndpointMaxWidth = 190;
 
+static_assert(kDetailStatsY + 8 < kDetailIdentityDividerY,
+              "the identity stats line must fit above the divider");
 static_assert(kDetailInfoY + kDetailSectionH <= kScreenH, "detail sections must fit");
 static_assert(kDetailGaugeDY + kDetailBarH < kDetailSectionH, "detail bars must fit");
-static_assert(kDetailInfoLine4Y + 8 <= kScreenH, "detail info lines must fit");
+static_assert(kDetailInfoLine3Y + 8 <= kScreenH, "detail info lines must fit");
 
 // System menu layout: one full-width row per item, with the instructions in
 // the footer.
@@ -262,6 +274,23 @@ String formatBytes(uint32_t bytes) {
   }
   if (bytes >= 1024UL) return String(bytes / 1024.0f, 1) + " KB";
   return String(bytes) + " B";
+}
+
+// Availability is shown in three coarse bands: red below 50%, yellow from 50%
+// to 95% and green above 95%. Without any completed poll there is no value.
+uint16_t availabilityColor(float percent) {
+  if (isnan(percent)) return kMuted;
+  // Use the same rounded value that is printed, so a displayed "95%" is never
+  // painted green and a displayed "50%" is never painted red.
+  const int rounded = static_cast<int>(lroundf(percent));
+  if (rounded < 50) return kErr;
+  if (rounded > 95) return kOk;
+  return kYellow;
+}
+
+String formatAvailability(float percent) {
+  if (isnan(percent)) return "n/a";
+  return String(static_cast<int>(lroundf(percent))) + "%";
 }
 
 // Colour of a health level. The first two failed attempts keep the OK label
@@ -683,18 +712,24 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
     cache.selected = selected;
   }
 
-  // ---- fixed top row: name/host, ping state and SSH state ------------------
+  // ---- fixed top row: name/host, availability, ping and SSH state ---------
   const String suffix = " (" + server.endpoint() + ")";
   const int suffixWidth = tft_.textWidth(suffix, 2);
   String title;
-  if (suffixWidth + 30 <= kCardTitleMaxWidth) {
-    title = ellipsize(tft_, server.displayName(), 2, kCardTitleMaxWidth - suffixWidth) + suffix;
+  if (suffixWidth + 30 <= kCardNameMaxWidth) {
+    title = ellipsize(tft_, server.displayName(), 2, kCardNameMaxWidth - suffixWidth) + suffix;
   } else {
     // Not enough room for the endpoint: keep the (usually shorter) name
     // readable instead; the full endpoint is on the detail screen.
-    title = ellipsize(tft_, server.displayName(), 2, kCardTitleMaxWidth);
+    title = ellipsize(tft_, server.displayName(), 2, kCardNameMaxWidth);
   }
-  drawField(cache.name, title, x + 10, y + 4, 2, kText, x + 10 + kCardTitleMaxWidth);
+  drawField(cache.name, title, x + 10, y + 4, 2, kText, x + 10 + kCardNameMaxWidth);
+
+  const float availability = metrics.availabilityPercent();
+  const int availabilityRight = x + 10 + kGaugeWidth;
+  drawRightField(cache.availability, formatAvailability(availability), availabilityRight,
+                 y + 8, availabilityRight - kCardAvailabilityW, kCardAvailabilityW, 1,
+                 availabilityColor(availability));
 
   String pingText;
   uint16_t pingColor = kMuted;
@@ -750,7 +785,6 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
       usagePercent(metrics.diskUsedMb, metrics.diskTotalMb),
   };
 
-  const int gaugeWidth = (kCardW - 20 - (kGaugeCount - 1) * kGaugeGap) / kGaugeCount;
   for (int i = 0; i < kGaugeCount; ++i) {
     int percent = -1;
     if (!isnan(percents[i])) {
@@ -762,13 +796,13 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
     GaugeCache& gauge = cache.gauges[i];
     if (gauge.valid && gauge.percent == percent) continue;
 
-    const int gaugeX = x + 10 + i * (gaugeWidth + kGaugeGap);
+    const int gaugeX = x + 10 + i * (kGaugeWidth + kGaugeGap);
     if (!gauge.valid) {
       tft_.setTextDatum(TL_DATUM);
       tft_.setTextColor(kMuted, kPanel);
       tft_.drawString(kGaugeLabels[i], gaugeX, y + kGaugeLabelY, 1);
     }
-    drawUsageGauge(tft_, gaugeX, y + kGaugeY, gaugeWidth, kGaugeH, percent);
+    drawUsageGauge(tft_, gaugeX, y + kGaugeY, kGaugeWidth, kGaugeH, percent);
     gauge.percent = percent;
     gauge.valid = true;
   }
@@ -1201,6 +1235,22 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
   drawRightField(detail_.ping, pingText, kScreenW - 10, 58, kDetailPingClearX,
                  kDetailPingClearW, 1, pingColor);
 
+  // ---- identity stats: availability and one hour average RTT --------------
+  const float availability = metrics.availabilityPercent();
+  drawField(detail_.availability, "AVAIL " + formatAvailability(availability), 10,
+            kDetailStatsY, 1, availabilityColor(availability), 155);
+
+  String avgText;
+  uint16_t avgColor = kMuted;
+  if (!isnan(ping.avgRtt1h)) {
+    avgText = "1hr avg " + formatRtt(ping.avgRtt1h) + " ms";
+    avgColor = kText;
+  } else {
+    avgText = "1hr avg n/a";
+  }
+  drawRightField(detail_.avgRtt, avgText, kScreenW - 10, kDetailStatsY, 210, 100, 1,
+                 avgColor);
+
   // ---- CPU: usage gauge, load average and core count ---------------------
   const int cpuY = kDetailCpuY + kDetailValueDY;
   if (!isnan(metrics.cpuPercent)) {
@@ -1303,7 +1353,7 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
     }
   }
 
-  // ---- info: one line each for SSH, ping, average RTT and uptime ----------
+  // ---- info: one line each for SSH, ping and uptime -----------------------
   const HealthLevel pingLevel = healthLevel(server.enabled, ping.valid, ping.reachable,
                                             ping.everReachable, ping.consecutiveFailures);
 
@@ -1355,23 +1405,12 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
-  String avgInfo;
-  uint16_t avgInfoColor = kMuted;
-  if (!isnan(ping.avgRtt1h)) {
-    avgInfo = "1hr avg: " + formatRtt(ping.avgRtt1h) + " ms";
-    avgInfoColor = kText;
-  } else {
-    avgInfo = "1hr avg: n/a";
-  }
-
   drawField(detail_.info, ellipsize(tft_, sshInfo, 1, kScreenW - 20), 10,
             kDetailInfoLine1Y, 1, sshInfoColor, kScreenW - 10);
   drawField(detail_.pingInfo, ellipsize(tft_, pingInfo, 1, kScreenW - 20), 10,
             kDetailInfoLine2Y, 1, pingInfoColor, kScreenW - 10);
-  drawField(detail_.avgRtt, ellipsize(tft_, avgInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine3Y, 1, avgInfoColor, kScreenW - 10);
   drawField(detail_.uptime, ellipsize(tft_, uptimeInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine4Y, 1, uptimeInfoColor, kScreenW - 10);
+            kDetailInfoLine3Y, 1, uptimeInfoColor, kScreenW - 10);
 
   tft_.endWrite();
 }

@@ -93,9 +93,15 @@ void MonitorService::pollAll() {
     {
       Guard guard(mutex_);
       const auto previous = metrics_.find(server.id);
+      metrics.totalPolls =
+          previous == metrics_.end() ? 0 : previous->second.totalPolls;
+      metrics.successfulPolls =
+          previous == metrics_.end() ? 0 : previous->second.successfulPolls;
+      if (metrics.totalPolls != UINT32_MAX) ++metrics.totalPolls;
       if (metrics.ok) {
         metrics.consecutiveFailures = 0;
         metrics.everSucceeded = true;
+        if (metrics.successfulPolls != UINT32_MAX) ++metrics.successfulPolls;
       } else {
         metrics.everSucceeded =
             previous != metrics_.end() && previous->second.everSucceeded;

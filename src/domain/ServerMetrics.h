@@ -17,6 +17,19 @@ struct ServerMetrics {
   // reported as "n/a" instead of a degraded "OK".
   bool everSucceeded = false;
 
+  // SSH poll counters since boot. The availability is the share of attempts
+  // that succeeded, so it starts over after a restart and includes failed
+  // attempts from before the first successful poll.
+  uint32_t totalPolls = 0;
+  uint32_t successfulPolls = 0;
+
+  // Percentage of successful SSH polls, NAN until the first poll completes.
+  float availabilityPercent() const {
+    if (totalPolls == 0) return NAN;
+    return 100.0f * static_cast<float>(successfulPolls) /
+           static_cast<float>(totalPolls);
+  }
+
   float cpuPercent = NAN;  // overall CPU usage
   float load1 = NAN;       // 1 minute load average
   float cpuCores = NAN;    // number of logical CPUs

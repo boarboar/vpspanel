@@ -105,6 +105,9 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   (`OK 12ms (14ms)`), state chip (`OK` / `ERROR` / `WAIT`), and
   three usage gauges for CPU, memory and disk. Each gauge fills red for the used
   part and green for the free part, with the percentage written on it in white.
+  The title row also shows SSH **availability** since boot (successful polls
+  divided by all poll attempts), right-aligned with the CPU gauge: red below
+  50%, yellow from 50% to 95% and green above 95%.
   After a successful poll, a single failed SSH or ping poll keeps the `OK` label
   but turns it yellow; the second consecutive failure turns it orange; only the
   third consecutive failure switches the state to `ERROR` / `DOWN`. If no poll
@@ -119,11 +122,11 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
 - The panel is initialised before the Wi-Fi association and shows a splash
   screen with the SSID it is about to join, so it is never blank during boot.
 - A full-screen per-server detail view with four stacked sections: the identity
-  block (name, state, endpoint and ping reachability/RTT), CPU (usage with a
-  bar, load average and core count), memory, disk (used/total/percentage with a
-  bar, like memory) and info. The info section shows one line each for SSH,
-  ping (with consecutive failure count and last error), the rolling one hour
-  average RTT (`1hr avg`) and server uptime.
+  block (name, state, endpoint, ping reachability/RTT, SSH availability and the
+  rolling one hour average RTT), CPU (usage with a bar, load average and core
+  count), memory, disk (used/total/percentage with a bar, like memory) and
+  info. The info section shows one line each for SSH, ping (with consecutive
+  failure count and last error) and server uptime.
   Opened from Selection mode with button C.
 
 ### Buttons
