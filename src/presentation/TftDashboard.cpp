@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #if VPSPANEL_HAS_DISPLAY
 
@@ -84,39 +85,58 @@ constexpr uint32_t kDetailRefreshMs = 250;
 // even if the boot-time Wi-Fi attempt has already finished.
 constexpr uint32_t kSplashResumeHoldMs = 2000;
 
-// Detail screen layout: a compact identity block, then four stacked sections
-// (CPU, memory, disk, info), each with a small title and a value row. The info
-// section is last and uses the remaining height for three text lines. The extra
-// identity line holds availability and the one hour average RTT; the sections
-// below are shifted down by that line.
+// Detail screen layout: two compact identity lines (name and endpoint, then
+// availability/ping/average), three usage sections (CPU, memory, disk) and a
+// two-column info section. The bottom row holds the Back/Log/Service actions.
 constexpr int kDetailHeaderH = 28;
-constexpr int kDetailIdentityDividerY = 80;
-constexpr int kDetailCpuY = 82;
-constexpr int kDetailMemY = 120;
-constexpr int kDetailDiskY = 158;
-constexpr int kDetailInfoY = 196;
-constexpr int kDetailSectionH = 38;
-constexpr int kDetailTitleDY = 4;
-constexpr int kDetailValueDY = 13;
+constexpr int kDetailIdentityY = 30;
+constexpr int kDetailIdentityMaxWidth = 160;
+constexpr int kDetailEndpointClearX = 177;
+constexpr int kDetailEndpointClearW = 133;
+constexpr int kDetailStatsY = 50;
+constexpr int kDetailChipClearX = 270;
+constexpr int kDetailChipClearW = 40;
+constexpr int kDetailIdentityDividerY = 64;
+constexpr int kDetailCpuY = 66;
+constexpr int kDetailMemY = 100;
+constexpr int kDetailDiskY = 134;
+constexpr int kDetailInfoY = 168;
+constexpr int kDetailSectionH = 34;
+constexpr int kDetailTitleDY = 2;
+constexpr int kDetailValueDY = 10;
 constexpr int kDetailBarX = 10;
 constexpr int kDetailBarW = 300;
 constexpr int kDetailBarH = 5;
-constexpr int kDetailGaugeDY = 30;
-constexpr int kDetailStatsY = 70;
-constexpr int kDetailInfoLine1Y = 209;
-constexpr int kDetailInfoLine2Y = 219;
-constexpr int kDetailInfoLine3Y = 229;
+constexpr int kDetailGaugeDY = 26;
+constexpr int kDetailInfoLine1Y = 179;
+constexpr int kDetailInfoLine2Y = 190;
+constexpr int kDetailInfoColumn1End = 155;
+constexpr int kDetailInfoColumn2X = 166;
+constexpr int kDetailInfoColumn2End = kScreenW - 10;
 
-// Ping state shares the endpoint row of the identity section.
-constexpr int kDetailPingClearX = kScreenW - 114;
-constexpr int kDetailPingClearW = 104;
-constexpr int kDetailEndpointMaxWidth = 190;
+// Bottom action row. It uses the same three-column button layout as the system
+// menu rows: one highlighted item, moved with A/C and activated with B.
+constexpr int kDetailButtonY = 208;
+constexpr int kDetailButtonH = 22;
+constexpr int kDetailButtonGap = 6;
+constexpr int kDetailButtonCount = 3;
+constexpr int kDetailButtonW =
+    (kScreenW - 20 - (kDetailButtonCount - 1) * kDetailButtonGap) / kDetailButtonCount;
 
+constexpr uint8_t kDetailButtonBack = 0;
+constexpr uint8_t kDetailButtonLog = 1;
+constexpr uint8_t kDetailButtonService = 2;
+const char* const kDetailButtonLabels[kDetailButtonCount] = {"Back", "Log", "Service"};
+
+static_assert(kDetailIdentityY + 16 <= kDetailStatsY,
+              "the identity row must fit above the stats row");
 static_assert(kDetailStatsY + 8 < kDetailIdentityDividerY,
               "the identity stats line must fit above the divider");
-static_assert(kDetailInfoY + kDetailSectionH <= kScreenH, "detail sections must fit");
+static_assert(kDetailInfoY + kDetailSectionH <= kDetailButtonY,
+              "detail sections must fit above the action row");
 static_assert(kDetailGaugeDY + kDetailBarH < kDetailSectionH, "detail bars must fit");
-static_assert(kDetailInfoLine3Y + 8 <= kScreenH, "detail info lines must fit");
+static_assert(kDetailInfoLine2Y + 8 <= kDetailButtonY, "detail info lines must fit");
+static_assert(kDetailButtonY + kDetailButtonH <= kScreenH, "detail buttons must fit");
 
 // System menu layout: one full-width row per item, with the instructions in
 // the footer.
@@ -228,6 +248,25 @@ void drawWrapped(TFT_eSPI& tft, const String& text, int x, int y, int maxX, int 
 float usagePercent(float used, float total) {
   if (isnan(used) || isnan(total) || total <= 0) return NAN;
   return 100.0f * used / total;
+}
+
+// Rounded CPU/memory/disk percentages for the three card gauges. -1 means the
+// metric has no data and the gauge is drawn as "n/a".
+void gaugePercents(const ServerMetrics& metrics, int out[kGaugeCount]) {
+  const float values[kGaugeCount] = {
+      metrics.cpuPercent,
+      usagePercent(metrics.memUsedMb, metrics.memTotalMb),
+      usagePercent(metrics.diskUsedMb, metrics.diskTotalMb),
+  };
+  for (int i = 0; i < kGaugeCount; ++i) {
+    int percent = -1;
+    if (!isnan(values[i])) {
+      percent = static_cast<int>(lroundf(values[i]));
+      if (percent < 0) percent = 0;
+      if (percent > 100) percent = 100;
+    }
+    out[i] = percent;
+  }
 }
 
 // Disk volumes are shown in GB once they reach 1 GiB; smaller ones stay in MB.
@@ -374,12 +413,19 @@ constexpr uint16_t kGaugeFree = rgb565(30, 145, 92);
 
 // A pill-shaped usage gauge: the green track is the free part and the red
 // overlay is the used part. The percentage is written on top in white, so it
-// stays readable over either colour. `percent` < 0 means "no data".
-void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int percent) {
+// stays readable over either colour. `percent` < 0 means "no data". `dim`
+// keeps the gauge in place while a host is merely suspect (one or two failed
+// SSH polls), so the warning-coloured state chip stays the strongest signal.
+void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int percent,
+                    bool dim) {
   const int radius = height / 2;
 
+  const uint16_t textColor = dim ? kMuted : kText;
+  const uint16_t freeColor = dim ? dimRgb565(kGaugeFree) : kGaugeFree;
+  const uint16_t usedColor = dim ? dimRgb565(kGaugeUsed) : kGaugeUsed;
+
   tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(kText);
+  tft.setTextColor(textColor);
 
   if (percent < 0) {
     tft.fillRoundRect(x, y, width, height, radius, kPanel2);
@@ -389,14 +435,14 @@ void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int perc
     return;
   }
 
-  tft.fillRoundRect(x, y, width, height, radius, kGaugeFree);
+  tft.fillRoundRect(x, y, width, height, radius, freeColor);
 
   const int used = (width * percent + 50) / 100;
   if (used > 0) {
     // Round the used part on both ends so it reads as a gauge rather than a
     // rectangle glued onto the green track.
     const int usedRadius = used < height ? used / 2 : radius;
-    tft.fillRoundRect(x, y, used, height, usedRadius, kGaugeUsed);
+    tft.fillRoundRect(x, y, used, height, usedRadius, usedColor);
   }
 
   tft.drawRoundRect(x, y, width, height, radius, kLine);
@@ -604,6 +650,10 @@ void TftDashboard::renderDashboard(const std::vector<MonitorService::Snapshot>& 
                         (static_cast<int>(kServersPerPage) - 1) * kCardGap <= kFooterY,
                 "server cards must fit between the header and the footer");
 
+  // Capture the newest good gauges before rendering. This covers servers on
+  // other pages too, so a page switch never loses the last known values.
+  rememberGoodGauges();
+
   tft_.startWrite();
 
   ensureChrome();
@@ -692,6 +742,27 @@ void TftDashboard::drawCardBorder(int x, int y, bool selected) {
   tft_.drawRoundRect(x, y, kCardW, kCardH, 8, selected ? kSelected : kLine);
 }
 
+void TftDashboard::rememberGoodGauges() {
+  const std::vector<MonitorService::Snapshot> snapshots = monitor_.snapshots();
+  std::set<String> knownIds;
+
+  for (const auto& snapshot : snapshots) {
+    knownIds.insert(snapshot.server.id);
+    if (snapshot.metrics.valid && snapshot.metrics.ok) {
+      gaugePercents(snapshot.metrics, lastGauges_[snapshot.server.id].percent);
+    }
+  }
+
+  // Forget servers that were removed (or renamed) in the configuration.
+  for (auto it = lastGauges_.begin(); it != lastGauges_.end();) {
+    if (knownIds.count(it->first) == 0) {
+      it = lastGauges_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t slot,
                               bool selected) {
   CardCache& cache = cards_[slot];
@@ -743,8 +814,14 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
                  kCardChipClearW, 1, healthColor(sshLevel));
 
   // ---- body: layout may change between waiting/error/metrics -------------
+  // The first failures keep the gauges on screen (dimmed) so the card still
+  // shows the layout the user expects; only the error threshold replaces them
+  // with the last poll error.
+  const bool suspect = metrics.valid && !metrics.ok && sshLevel != HealthLevel::Error;
   CardLayout layout = CardLayout::Waiting;
-  if (metrics.valid) layout = metrics.ok ? CardLayout::Metrics : CardLayout::Error;
+  if (metrics.valid) {
+    layout = (suspect || metrics.ok) ? CardLayout::Metrics : CardLayout::Error;
+  }
 
   if (layout != cache.layout) {
     // Different widgets will occupy the body, so clear it once. This only
@@ -779,31 +856,32 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
 
   // ---- CPU / memory / disk usage gauges ----------------------------------
   static const char* const kGaugeLabels[kGaugeCount] = {"CPU", "MEM", "DISK"};
-  const float percents[kGaugeCount] = {
-      metrics.cpuPercent,
-      usagePercent(metrics.memUsedMb, metrics.memTotalMb),
-      usagePercent(metrics.diskUsedMb, metrics.diskTotalMb),
-  };
+  int percents[kGaugeCount];
+  gaugePercents(metrics, percents);
+
+  // A failed poll has no metrics: during the warning states keep showing the
+  // last successful values, dimmed, rather than replacing them with "n/a".
+  if (suspect) {
+    const auto last = lastGauges_.find(server.id);
+    if (last != lastGauges_.end()) {
+      for (int i = 0; i < kGaugeCount; ++i) percents[i] = last->second.percent[i];
+    }
+  }
 
   for (int i = 0; i < kGaugeCount; ++i) {
-    int percent = -1;
-    if (!isnan(percents[i])) {
-      percent = static_cast<int>(lroundf(percents[i]));
-      if (percent < 0) percent = 0;
-      if (percent > 100) percent = 100;
-    }
-
+    const int percent = percents[i];
     GaugeCache& gauge = cache.gauges[i];
-    if (gauge.valid && gauge.percent == percent) continue;
+    if (gauge.valid && gauge.percent == percent && gauge.dim == suspect) continue;
 
     const int gaugeX = x + 10 + i * (kGaugeWidth + kGaugeGap);
-    if (!gauge.valid) {
+    if (!gauge.valid || gauge.dim != suspect) {
       tft_.setTextDatum(TL_DATUM);
-      tft_.setTextColor(kMuted, kPanel);
+      tft_.setTextColor(suspect ? dimRgb565(kMuted, 70) : kMuted, kPanel);
       tft_.drawString(kGaugeLabels[i], gaugeX, y + kGaugeLabelY, 1);
     }
-    drawUsageGauge(tft_, gaugeX, y + kGaugeY, kGaugeWidth, kGaugeH, percent);
+    drawUsageGauge(tft_, gaugeX, y + kGaugeY, kGaugeWidth, kGaugeH, percent, suspect);
     gauge.percent = percent;
+    gauge.dim = suspect;
     gauge.valid = true;
   }
 }
@@ -947,9 +1025,11 @@ void TftDashboard::handleButtons(uint32_t now) {
   }
 
   if (view_ == View::Detail) {
-    // The details button returns to the dashboard, keeping the card selected
-    // so the user can continue browsing from where they were.
-    if (pressed & ButtonInput::kButtonC) closeDetail(now);
+    // Same roles as the system menu: A/C move the highlighted action and B
+    // activates it. Back closes the screen; Log and Service are placeholders.
+    if (pressed & ButtonInput::kButtonA) moveDetailButton(-1);
+    if (pressed & ButtonInput::kButtonB) moveDetailButton(1);
+    if (pressed & ButtonInput::kButtonC) activateDetailButton(now);
     return;
   }
 
@@ -1169,6 +1249,7 @@ void TftDashboard::closeDetail(uint32_t now) {
 
 void TftDashboard::resetDetail() {
   detail_ = DetailCache{};
+  detailButtonSelection_ = kDetailButtonBack;
 }
 
 void TftDashboard::invalidateDashboard() {
@@ -1193,19 +1274,77 @@ void TftDashboard::drawDetailFrame() {
 
   tft_.setTextDatum(TR_DATUM);
   tft_.setTextColor(kMuted, kBg);
-  tft_.drawString("B: back", kScreenW - 8, 8, 1);
+  tft_.drawString("A/C: move  B: ok", kScreenW - 8, 8, 1);
 
   tft_.setTextDatum(TL_DATUM);
   tft_.drawFastHLine(10, kDetailIdentityDividerY, kScreenW - 20, kLine);
   tft_.drawFastHLine(10, kDetailMemY - 2, kScreenW - 20, kLine);
   tft_.drawFastHLine(10, kDetailDiskY - 2, kScreenW - 20, kLine);
   tft_.drawFastHLine(10, kDetailInfoY - 2, kScreenW - 20, kLine);
+  tft_.drawFastHLine(10, kDetailButtonY - 4, kScreenW - 20, kLine);
 
   tft_.setTextColor(kMuted, kPanel);
   tft_.drawString("CPU", 10, kDetailCpuY + kDetailTitleDY, 1);
   tft_.drawString("MEMORY", 10, kDetailMemY + kDetailTitleDY, 1);
   tft_.drawString("DISK", 10, kDetailDiskY + kDetailTitleDY, 1);
   tft_.drawString("INFO", 10, kDetailInfoY + kDetailTitleDY, 1);
+
+  drawDetailButtons();
+}
+
+void TftDashboard::drawDetailButtons() {
+  for (uint8_t i = 0; i < kDetailButtonCount; ++i) drawDetailButton(i);
+}
+
+void TftDashboard::drawDetailButton(uint8_t index) {
+  if (index >= kDetailButtonCount) return;
+
+  const int x = 10 + static_cast<int>(index) * (kDetailButtonW + kDetailButtonGap);
+  const bool selected = index == detailButtonSelection_;
+  const uint16_t background = selected ? kPanel2 : kPanel;
+
+  tft_.fillRoundRect(x, kDetailButtonY, kDetailButtonW, kDetailButtonH, 6, background);
+  tft_.drawRoundRect(x, kDetailButtonY, kDetailButtonW, kDetailButtonH, 6,
+                     selected ? kSelected : kLine);
+
+  if (selected) {
+    tft_.fillRect(x + 6, kDetailButtonY + 7, 4, kDetailButtonH - 14, kSelected);
+  }
+
+  tft_.setTextDatum(MC_DATUM);
+  tft_.setTextColor(selected ? kSelected : kText, background);
+  tft_.drawString(kDetailButtonLabels[index], x + kDetailButtonW / 2 + 4,
+                  kDetailButtonY + kDetailButtonH / 2, 2);
+  tft_.setTextDatum(TL_DATUM);
+}
+
+void TftDashboard::moveDetailButton(int delta) {
+  int next = static_cast<int>(detailButtonSelection_) + delta;
+  if (next < 0) next = kDetailButtonCount - 1;
+  if (next >= kDetailButtonCount) next = 0;
+
+  if (static_cast<uint8_t>(next) == detailButtonSelection_) return;
+
+  const uint8_t previous = detailButtonSelection_;
+  detailButtonSelection_ = static_cast<uint8_t>(next);
+
+  tft_.startWrite();
+  drawDetailButton(previous);
+  drawDetailButton(detailButtonSelection_);
+  tft_.endWrite();
+}
+
+void TftDashboard::activateDetailButton(uint32_t now) {
+  switch (detailButtonSelection_) {
+    case kDetailButtonBack:
+      closeDetail(now);
+      break;
+    case kDetailButtonLog:
+    case kDetailButtonService:
+    default:
+      // Reserved for the log viewer and service actions.
+      break;
+  }
 }
 
 void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
@@ -1215,30 +1354,30 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
 
   tft_.startWrite();
 
-  // ---- identity ----------------------------------------------------------
-  const String name = ellipsize(tft_, server.displayName(), 4, 185);
-  drawField(detail_.name, name, 10, 30, 4, kText, 200);
-
-  const HealthLevel sshLevel = healthLevel(server.enabled, metrics.valid, metrics.ok,
-                                           metrics.everSucceeded, metrics.consecutiveFailures);
-  drawRightField(detail_.chip, sshLabel(sshLevel), kScreenW - 10, 34, 205, 107, 2,
-                 healthColor(sshLevel));
+  // ---- identity: name and endpoint share the first line -----------------
+  const String name = ellipsize(tft_, server.displayName(), 2, kDetailIdentityMaxWidth);
+  drawField(detail_.name, name, 10, kDetailIdentityY, 2, kText,
+            kDetailEndpointClearX - 4);
 
   String endpoint = server.user.length() > 0 ? server.user + "@" + server.endpoint()
                                              : server.endpoint();
-  endpoint = ellipsize(tft_, endpoint, 1, kDetailEndpointMaxWidth);
-  drawField(detail_.endpoint, endpoint, 10, 58, 1, kMuted, kDetailPingClearX - 6);
+  endpoint = ellipsize(tft_, endpoint, 1, kDetailEndpointClearW);
+  drawRightField(detail_.endpoint, endpoint, kScreenW - 10, kDetailIdentityY + 4,
+                 kDetailEndpointClearX, kDetailEndpointClearW, 1, kMuted);
+
+  const HealthLevel sshLevel = healthLevel(server.enabled, metrics.valid, metrics.ok,
+                                           metrics.everSucceeded, metrics.consecutiveFailures);
+
+  // ---- stats: availability, ping, one hour average and the SSH chip ------
+  const float availability = metrics.availabilityPercent();
+  drawField(detail_.availability, "AVAIL " + formatAvailability(availability), 10,
+            kDetailStatsY, 1, availabilityColor(availability), 84);
 
   String pingText;
   uint16_t pingColor = kMuted;
   formatPingLong(snapshot.ping, server.enabled, pingText, pingColor);
-  drawRightField(detail_.ping, pingText, kScreenW - 10, 58, kDetailPingClearX,
-                 kDetailPingClearW, 1, pingColor);
-
-  // ---- identity stats: availability and one hour average RTT --------------
-  const float availability = metrics.availabilityPercent();
-  drawField(detail_.availability, "AVAIL " + formatAvailability(availability), 10,
-            kDetailStatsY, 1, availabilityColor(availability), 155);
+  drawField(detail_.ping, ellipsize(tft_, pingText, 1, 88), 88, kDetailStatsY, 1,
+            pingColor, 176);
 
   String avgText;
   uint16_t avgColor = kMuted;
@@ -1248,8 +1387,11 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
   } else {
     avgText = "1hr avg n/a";
   }
-  drawRightField(detail_.avgRtt, avgText, kScreenW - 10, kDetailStatsY, 210, 100, 1,
-                 avgColor);
+  drawRightField(detail_.avgRtt, ellipsize(tft_, avgText, 1, 88), 266,
+                 kDetailStatsY, 178, 88, 1, avgColor);
+
+  drawRightField(detail_.chip, sshLabel(sshLevel), kScreenW - 10, kDetailStatsY,
+                 kDetailChipClearX, kDetailChipClearW, 1, healthColor(sshLevel));
 
   // ---- CPU: usage gauge, load average and core count ---------------------
   const int cpuY = kDetailCpuY + kDetailValueDY;
@@ -1405,12 +1547,17 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
-  drawField(detail_.info, ellipsize(tft_, sshInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine1Y, 1, sshInfoColor, kScreenW - 10);
-  drawField(detail_.pingInfo, ellipsize(tft_, pingInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine2Y, 1, pingInfoColor, kScreenW - 10);
-  drawField(detail_.uptime, ellipsize(tft_, uptimeInfo, 1, kScreenW - 20), 10,
-            kDetailInfoLine3Y, 1, uptimeInfoColor, kScreenW - 10);
+  // Two columns: SSH and ping share the first row, uptime sits below them.
+  drawField(detail_.info,
+            ellipsize(tft_, sshInfo, 1, kDetailInfoColumn1End - 10), 10,
+            kDetailInfoLine1Y, 1, sshInfoColor, kDetailInfoColumn1End);
+  drawField(detail_.pingInfo,
+            ellipsize(tft_, pingInfo, 1, kDetailInfoColumn2End - kDetailInfoColumn2X),
+            kDetailInfoColumn2X, kDetailInfoLine1Y, 1, pingInfoColor,
+            kDetailInfoColumn2End);
+  drawField(detail_.uptime,
+            ellipsize(tft_, uptimeInfo, 1, kDetailInfoColumn1End - 10), 10,
+            kDetailInfoLine2Y, 1, uptimeInfoColor, kDetailInfoColumn1End);
 
   tft_.endWrite();
 }

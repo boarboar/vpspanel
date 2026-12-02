@@ -17,7 +17,9 @@ independent schedule.
   interval: 15 s by default, while the SSH metrics poll every 60 s. Either
   interval can be changed without affecting the other.
 - Web dashboard at `http://<device-ip>/` with auto-refresh (5 s) and a
-  "Poll now" button.
+  "Poll now" button. On narrow screens the metric and server tables switch to a
+  stacked card layout, so the whole page fits a phone without horizontal
+  clipping.
 - Server list and polling settings are managed at `http://<device-ip>/servers`.
 - All configuration is stored in the ESP32 **NVS flash partition**; it survives
   reboots and firmware updates.
@@ -112,7 +114,9 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   but turns it yellow; the second consecutive failure turns it orange; only the
   third consecutive failure switches the state to `ERROR` / `DOWN`. If no poll
   has succeeded yet, the state is `n/a` until the third failure. SSH and ping are
-  counted independently.
+  counted independently. While SSH is merely suspect (below the error
+  threshold), the card keeps its CPU/memory/disk gauges and only dims them; the
+  last poll error replaces the gauges once the threshold is reached.
   Paused servers are omitted from the panel (they stay visible in the web UI),
   so they never take a card, a page slot or a selection stop.
 - Footer: both poll intervals (`ssh 60s / ping 15s`), `polling...`/`pinging...`
@@ -121,13 +125,15 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
   screen with the SSID it is about to join, so it is never blank during boot.
-- A full-screen per-server detail view with four stacked sections: the identity
-  block (name, state, endpoint, ping reachability/RTT, SSH availability and the
-  rolling one hour average RTT), CPU (usage with a bar, load average and core
-  count), memory, disk (used/total/percentage with a bar, like memory) and
-  info. The info section shows one line each for SSH, ping (with consecutive
-  failure count and last error) and server uptime.
-  Opened from Selection mode with button C.
+- A full-screen per-server detail view. The identity block uses two compact
+  lines: the name with the endpoint, then SSH availability, ping
+  reachability/RTT and the rolling one hour average RTT on one line. Below it
+  are the CPU (usage with a bar, load average and core count), memory and disk
+  (used/total/percentage with a bar, like memory) sections. The info section
+  uses two columns for SSH, ping (with consecutive failure count and last
+  error) and server uptime. A bottom action row offers **Back**, **Log** and
+  **Service**; **Back** is selected by default and closes the view, while the
+  other two are placeholders. Opened from Selection mode with button C.
 
 ### Buttons
 
@@ -137,9 +143,9 @@ if the GPIO 2 button lead is long, add an external 10k pull-up to 3V3.
 
 | Button | ESP32-C3 | Function                                                     |
 | ------ | -------- | ------------------------------------------------------------ |
-| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; setup screen: previous key; system menu: previous item |
-| B      | GPIO 1   | Enter Selection mode / open details / back / press setup key / activate menu item |
-| C      | GPIO 2   | Selection mode: next card; setup screen: next key; system menu: next item |
+| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; detail screen: previous action; setup screen: previous key; system menu: previous item |
+| B      | GPIO 1   | Enter Selection mode / open details / activate the selected detail action / press setup key / activate menu item |
+| C      | GPIO 2   | Selection mode: next card; detail screen: next action; setup screen: next key; system menu: next item |
 | common | GND      |                                                              |
 
 Pressing **A+B** together (within about 100 ms) on the dashboard or detail

@@ -23,7 +23,7 @@ nav a:hover{background:var(--panel2);color:var(--text)}
 nav a.active{background:var(--accent);color:#08111f;font-weight:600}
 main{max-width:1080px;margin:0 auto;padding:20px}
 h2{margin:26px 0 10px;font-size:17px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:auto}
 table{width:100%;border-collapse:collapse}
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);background:var(--panel2)}
@@ -35,8 +35,10 @@ tr:last-child td{border-bottom:none}
 .chip.err{background:rgba(255,107,107,.14);color:var(--err)}
 .chip.idle{background:rgba(147,161,189,.14);color:var(--muted)}
 .muted{color:var(--muted)}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
-.err-text{color:var(--err);font-size:12px;margin-top:3px;word-break:break-word;max-width:280px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;
+  overflow-wrap:anywhere}
+.err-text{color:var(--err);font-size:12px;margin-top:3px;word-break:break-word;
+  max-width:280px}
 .err-text.warn1{color:var(--warn1)}
 .err-text.warn2{color:var(--warn2)}
 .bar{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:6px;min-width:90px}
@@ -61,10 +63,29 @@ input:focus,select:focus{outline:2px solid rgba(77,163,255,.35);border-color:var
   background:rgba(77,163,255,.12);border:1px solid rgba(77,163,255,.35)}
 .empty{padding:22px;text-align:center;color:var(--muted)}
 .polling{color:var(--warn)}
-@media(max-width:640px){
-  th,td{padding:8px}
-  .hide-sm{display:none}
+@media(max-width:900px){
+  body{font-size:14px}
+  header{padding:12px 14px;gap:12px}
   main{padding:14px}
+
+  /* Turn data tables into stacked cards: a wide table would otherwise be
+     clipped by the card's rounded border on a phone. */
+  table,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tr{padding:12px 14px;border-bottom:1px solid var(--line)}
+  tr:last-child{border-bottom:none}
+  td{padding:5px 0;border:0;text-align:left}
+  td::before{content:attr(data-label);display:block;font-size:11px;
+    text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+    margin-bottom:2px}
+  tbody td:first-child{padding-top:0;padding-bottom:8px}
+  tbody td:first-child::before{display:none}
+  .err-text{max-width:none}
+  .bar{min-width:0}
+  .actions{flex-wrap:wrap}
+  .form-actions{flex-wrap:wrap}
+  .toolbar{gap:10px}
+  .hide-sm{display:none}
 }
 )CSS";
 
@@ -91,9 +112,10 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
   var pollBtn = document.getElementById('poll');
   var failureThreshold = 3;
 
-  function cell(text, className) {
+  function cell(text, className, label) {
     var td = document.createElement('td');
     if (className) td.className = className;
+    if (label) td.setAttribute('data-label', label);
     td.textContent = text;
     return td;
   }
@@ -116,6 +138,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function serverCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'Server');
     var name = document.createElement('div');
     name.className = 'mono';
     name.textContent = server.name || server.host;
@@ -133,6 +156,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function statusCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'Status');
     var cls = 'idle';
     var label = 'Pending';
     var failures = isNumber(server.failures) ? server.failures : 0;
@@ -169,6 +193,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function pingCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'Ping');
     var chip = document.createElement('span');
     var cls = 'idle';
     var label = 'Pending';
@@ -204,6 +229,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function cpuCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'CPU');
     if (!isNumber(server.cpu)) {
       td.textContent = '\u2014';
       return td;
@@ -215,6 +241,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function memoryCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'Memory');
     if (!isNumber(server.memUsed) || !isNumber(server.memTotal) || server.memTotal <= 0) {
       td.textContent = '\u2014';
       return td;
@@ -241,6 +268,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   function diskCell(server) {
     var td = document.createElement('td');
+    td.setAttribute('data-label', 'Disk /');
     if (!isNumber(server.diskUsed) || !isNumber(server.diskTotal) || server.diskTotal <= 0) {
       td.textContent = '\u2014';
       return td;
@@ -270,10 +298,10 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
       tr.appendChild(statusCell(server));
       tr.appendChild(pingCell(server));
       tr.appendChild(cpuCell(server));
-      tr.appendChild(cell(num(server.load, 2), 'mono'));
+      tr.appendChild(cell(num(server.load, 2), 'mono', 'Load 1m'));
       tr.appendChild(memoryCell(server));
       tr.appendChild(diskCell(server));
-      var last = cell(ago(server.ageMs), 'muted hide-sm');
+      var last = cell(ago(server.ageMs), 'muted hide-sm', 'Last poll');
       tr.appendChild(last);
       rows.appendChild(tr);
     }

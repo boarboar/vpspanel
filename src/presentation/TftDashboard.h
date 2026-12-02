@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include <map>
 #include <vector>
 
 #include "config/display_config.h"
@@ -67,7 +68,8 @@ class TftDashboard {
   };
 
   // Which set of widgets occupies the lower half of a card. When it changes,
-  // that area is cleared once before the new widgets are drawn.
+  // that area is cleared once before the new widgets are drawn. Metrics is also
+  // used for the first failed polls; the gauges are then drawn dimmed.
   enum class CardLayout : uint8_t { None, Waiting, Error, Metrics };
 
   // Remembers what is currently visible so an unchanged value never touches
@@ -85,6 +87,7 @@ class TftDashboard {
   // One CPU/memory/disk gauge on a dashboard card.
   struct GaugeCache {
     int percent = -1;   // last rounded percentage, -1 when the metric has no data
+    bool dim = false;   // painted in the suspect (warning) colour scheme
     bool valid = false; // false until this gauge has been painted
   };
 
@@ -100,6 +103,13 @@ class TftDashboard {
     GaugeCache gauges[3];    // CPU, MEM, DISK
     TextField note;          // "waiting for first poll..." / "polling is paused"
     TextField error;
+  };
+
+  // Last successful CPU/memory/disk percentages per server. A failed poll
+  // carries no metrics, so the card uses these to keep its gauges visible
+  // (dimmed) during the first failures instead of collapsing to "n/a".
+  struct GaugeValues {
+    int percent[3] = {-1, -1, -1};
   };
 
   // Fields of the per-server detail screen. The frame (background plus static
@@ -138,6 +148,7 @@ class TftDashboard {
   void updateHeader();
   void updateFooter(size_t pages);
   void renderCard(const MonitorService::Snapshot& snapshot, size_t slot, bool selected);
+  void rememberGoodGauges();
   void drawCardChrome(int x, int y, bool selected);
   void drawCardBorder(int x, int y, bool selected);
   void drawEmptyCard();
@@ -160,6 +171,10 @@ class TftDashboard {
   void resetDetail();
   void invalidateDashboard();
   void drawDetailFrame();
+  void drawDetailButtons();
+  void drawDetailButton(uint8_t index);
+  void moveDetailButton(int delta);
+  void activateDetailButton(uint32_t now);
   void renderDetail(const MonitorService::Snapshot& snapshot);
 
   void openSystemMenu();
@@ -190,6 +205,7 @@ class TftDashboard {
   bool forceRender_ = false;
 
   CardCache cards_[kServersPerPage];
+  std::map<String, GaugeValues> lastGauges_;
   TextField headerRight_;
   TextField footerLeft_;
   TextField footerPage_;
@@ -200,6 +216,7 @@ class TftDashboard {
   uint32_t lastPageMs_ = 0;
 
   DetailCache detail_;
+  uint8_t detailButtonSelection_ = 0;  // 0 = Back, the default action
 
   // System menu state. The menu is redrawn only when its selection changes.
   uint8_t menuSelection_ = 0;

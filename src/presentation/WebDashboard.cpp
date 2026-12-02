@@ -166,15 +166,15 @@ void WebDashboard::handleServersPage() {
     content += F("<table><thead><tr><th>Server</th><th>User</th><th>State</th>"
                  "<th>Actions</th></tr></thead><tbody>");
     for (const auto& server : servers) {
-      content += F("<tr><td><div class=\"mono\">");
+      content += F("<tr><td data-label=\"Server\"><div class=\"mono\">");
       content += htmlEscape(server.displayName());
       content += F("</div><div class=\"muted mono\">");
       content += htmlEscape(server.endpoint());
-      content += F("</div></td><td class=\"mono\">");
+      content += F("</div></td><td class=\"mono\" data-label=\"User\">");
       content += htmlEscape(server.user);
-      content += F("</td><td><span class=\"chip ");
+      content += F("</td><td data-label=\"State\"><span class=\"chip ");
       content += server.enabled ? F("ok\">Enabled") : F("idle\">Paused");
-      content += F("</span></td><td><div class=\"actions\"><a href=\"/servers/edit?id=");
+      content += F("</span></td><td data-label=\"Actions\"><div class=\"actions\"><a href=\"/servers/edit?id=");
       content += urlEncode(server.id);
       content += F("\">Edit</a>"
                    "<form method=\"post\" action=\"/servers/delete\" "

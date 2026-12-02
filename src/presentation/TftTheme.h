@@ -8,6 +8,15 @@ constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
+// Scale an RGB565 colour towards black while keeping its hue. Used by widgets
+// that must stay visible but recede into the background (suspect state).
+constexpr uint16_t dimRgb565(uint16_t color, uint8_t percent = 45) {
+  const uint16_t r = static_cast<uint16_t>(((color >> 11) & 0x1F) * percent / 100);
+  const uint16_t g = static_cast<uint16_t>(((color >> 5) & 0x3F) * percent / 100);
+  const uint16_t b = static_cast<uint16_t>((color & 0x1F) * percent / 100);
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
 constexpr uint16_t kBg = rgb565(15, 20, 32);
 constexpr uint16_t kPanel = rgb565(23, 30, 46);
 constexpr uint16_t kPanel2 = rgb565(30, 39, 57);
