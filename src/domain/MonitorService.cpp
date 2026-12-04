@@ -47,6 +47,13 @@ uint32_t MonitorService::lastCycleAtMs() const {
   return lastCycleAtMs_;
 }
 
+float MonitorService::pollProgress() const {
+  if (!polling_.load()) return 0.0f;
+  const uint16_t total = pollTotal_.load();
+  if (total == 0) return 0.0f;
+  return static_cast<float>(pollDone_.load()) / static_cast<float>(total);
+}
+
 bool MonitorService::pingDue() {
   if (immediatePingRequest_.exchange(false)) return true;
 
@@ -76,6 +83,13 @@ void MonitorService::pollAll() {
   const uint16_t timeoutSec = registry_.settings().sshTimeoutSec;
   const uint32_t cycleStart = millis();
 
+  size_t enabledCount = 0;
+  for (const auto& server : servers) {
+    if (server.enabled) ++enabledCount;
+  }
+  pollTotal_.store(static_cast<uint16_t>(enabledCount));
+  pollDone_.store(0);
+
   if (listener_) listener_->onCycleStarted(servers.size());
 
   size_t polled = 0;
@@ -85,7 +99,8 @@ void MonitorService::pollAll() {
     if (listener_) listener_->onPollStarted(server);
 
     const uint32_t started = millis();
-    ServerMetrics metrics = provider_.fetch(server, timeoutSec);
+    const MetricsFetchResult fetched = provider_.fetch(server, timeoutSec);
+    ServerMetrics metrics = fetched.metrics;
     metrics.valid = true;
     metrics.polledAtMs = markMillis();
     metrics.durationMs = millis() - started;
@@ -110,10 +125,29 @@ void MonitorService::pollAll() {
         metrics.consecutiveFailures = failures < 255 ? failures + 1 : 255;
       }
       metrics_[server.id] = metrics;
+
+      // Keep the last few raw outputs (or failures) for the TFT log screen.
+      String text = metrics.ok ? fetched.output : metrics.error;
+      text.replace('\r', ' ');
+      text.replace('\n', ' ');
+      if (text.length() == 0) {
+        text = metrics.ok ? "(no output)" : "(unknown error)";
+      } else if (text.length() > kPollLogTextMax) {
+        text = text.substring(0, kPollLogTextMax - 3) + "...";
+      }
+
+      PollLog& log = pollLogs_[server.id];
+      PollLogEntry& entry = log.entries[log.next];
+      entry.atMs = metrics.polledAtMs;
+      entry.ok = metrics.ok;
+      entry.text = text;
+      log.next = static_cast<uint8_t>((log.next + 1) % kPollLogEntries);
+      if (log.count < kPollLogEntries) ++log.count;
     }
 
     if (listener_) listener_->onPollFinished(server, metrics);
     ++polled;
+    pollDone_.store(static_cast<uint16_t>(polled));
 
     // Let the network stack and the web server breathe between hosts.
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -132,10 +166,19 @@ void MonitorService::pollAll() {
         ++it;
       }
     }
+    for (auto it = pollLogs_.begin(); it != pollLogs_.end();) {
+      if (knownIds.count(it->first) == 0) {
+        it = pollLogs_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   lastCycleAtMs_ = markMillis();
   polling_.store(false);
+  pollDone_.store(0);
+  pollTotal_.store(0);
 
   if (listener_) listener_->onCycleFinished(polled, millis() - cycleStart);
 }
@@ -241,6 +284,24 @@ std::vector<MonitorService::Snapshot> MonitorService::snapshots() const {
     }
 
     result.push_back(snapshot);
+  }
+  return result;
+}
+
+std::vector<MonitorService::PollLogEntry> MonitorService::pollLog(
+    const String& serverId) const {
+  std::vector<PollLogEntry> result;
+
+  Guard guard(mutex_);
+  const auto it = pollLogs_.find(serverId);
+  if (it == pollLogs_.end() || it->second.count == 0) return result;
+
+  result.reserve(it->second.count);
+  for (size_t i = 0; i < it->second.count; ++i) {
+    // Walk backwards from the newest slot so the TFT can render top-down.
+    const size_t index =
+        (it->second.next + kPollLogEntries - 1 - i) % kPollLogEntries;
+    result.push_back(it->second.entries[index]);
   }
   return result;
 }

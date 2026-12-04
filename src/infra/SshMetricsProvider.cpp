@@ -22,8 +22,9 @@ void closeSession(ssh_session session) {
 
 }  // namespace
 
-ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t timeoutSec) {
-  ServerMetrics metrics;
+MetricsFetchResult SshMetricsProvider::fetch(const ServerConfig& server, uint16_t timeoutSec) {
+  MetricsFetchResult result;
+  ServerMetrics& metrics = result.metrics;
 
   const long timeout = timeoutSec > 0 ? timeoutSec : 10;
   const int readTimeoutMs = static_cast<int>(timeout * 1000);
@@ -31,7 +32,7 @@ ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t tim
   ssh_session session = ssh_new();
   if (session == nullptr) {
     metrics.error = "ssh_new() failed (out of memory?)";
-    return metrics;
+    return result;
   }
 
   unsigned int port = server.port;
@@ -46,13 +47,13 @@ ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t tim
   if (ssh_connect(session) != SSH_OK) {
     metrics.error = String("Connect failed: ") + ssh_get_error(session);
     closeSession(session);
-    return metrics;
+    return result;
   }
 
   if (ssh_userauth_password(session, nullptr, server.password.c_str()) != SSH_AUTH_SUCCESS) {
     metrics.error = String("Authentication failed: ") + ssh_get_error(session);
     closeSession(session);
-    return metrics;
+    return result;
   }
 
   ssh_channel channel = ssh_channel_new(session);
@@ -60,7 +61,7 @@ ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t tim
     metrics.error = "Could not open SSH channel";
     if (channel != nullptr) ssh_channel_free(channel);
     closeSession(session);
-    return metrics;
+    return result;
   }
 
   if (ssh_channel_request_exec(channel, kStatsCommand) != SSH_OK) {
@@ -82,6 +83,7 @@ ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t tim
     }
 
     output.trim();
+    result.output = output;
     if (!MetricsParser::parse(output, metrics)) {
       // MetricsParser already filled in a description of the problem.
     } else {
@@ -94,5 +96,5 @@ ServerMetrics SshMetricsProvider::fetch(const ServerConfig& server, uint16_t tim
   ssh_channel_free(channel);
   closeSession(session);
 
-  return metrics;
+  return result;
 }

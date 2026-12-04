@@ -63,6 +63,7 @@ class TftDashboard {
     Setup,
     Dashboard,
     Detail,
+    Log,
     SystemMenu,
     SystemInfo,
   };
@@ -177,6 +178,14 @@ class TftDashboard {
   void activateDetailButton(uint32_t now);
   void renderDetail(const MonitorService::Snapshot& snapshot);
 
+  // SSH poll log, opened from the detail screen's Log action. It is a snapshot
+  // of the last few polls for that server; A/C scroll and B returns to Detail.
+  void openLog();
+  void closeLog();
+  void drawLogFrame();
+  void renderLog();
+  void scrollLog(int delta);
+
   void openSystemMenu();
   void closeSystemMenu(uint32_t now);
   void moveSystemMenu(int delta);
@@ -217,6 +226,13 @@ class TftDashboard {
 
   DetailCache detail_;
   uint8_t detailButtonSelection_ = 0;  // 0 = Back, the default action
+
+  // Poll-log screen state. The frame is drawn once per visit; the content is
+  // redrawn only on scroll or when a new poll cycle completes.
+  bool logFrameDrawn_ = false;
+  size_t logScroll_ = 0;      // first visible line
+  size_t logLineCount_ = 0;   // wrapped lines across all entries
+  uint32_t logCycleSeenMs_ = 0;
 
   // System menu state. The menu is redrawn only when its selection changes.
   uint8_t menuSelection_ = 0;

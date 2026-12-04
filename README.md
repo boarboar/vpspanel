@@ -122,7 +122,11 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   Paused servers are omitted from the panel (they stay visible on the web
   Servers page), so they never take a card, a page slot or a selection stop.
 - Footer: both poll intervals (`ssh 60s / ping 15s`), `polling...`/`pinging...`
-  or the age of the last SSH cycle, and `page x/y`.
+  or the age of the last SSH cycle, `page x/y`, and a yellow SSH-poll progress
+  bar at the right end. The bar is the same width as the card gauges, fits the
+  footer line height, and shows per-server progress only while an SSH poll is
+  running. It is reset to empty when that poll session finishes; ping cycles do
+  not affect it.
 - With more than four servers the view rotates to the next page every 7 s;
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
@@ -134,8 +138,23 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   (used/total/percentage with a bar, like memory) sections. The info section
   uses two columns for SSH, ping (with consecutive failure count and last
   error) and server uptime. A bottom action row offers **Back**, **Log** and
-  **Service**; **Back** is selected by default and closes the view, while the
-  other two are placeholders. Opened from Selection mode with button C.
+  **Service**; **Back** is selected by default and closes the view, **Log**
+  opens the SSH poll history, and **Service** is a placeholder. Opened from
+  Selection mode with button C.
+
+### Poll log
+
+The **Log** action on the detail screen shows the five most recent SSH polls
+for that server, newest first. Each entry starts with a `T+HH:MM:SS` timestamp
+measured since the device booted (there is no RTC or NTP sync) and an `OK` or
+`ERR` marker, followed by the raw output of the remote stats command or the
+error message returned by a failed poll. Long output is wrapped and the view
+scrolls with A/C; B returns to the detail screen.
+
+The history is bounded: at most five entries are kept per server and each
+entry is truncated to 256 characters, so the worst case with the 16-server
+limit is about 20 KB of text. Entries for deleted servers are dropped with the
+rest of their state.
 
 ### Buttons
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <set>
 
 #if VPSPANEL_HAS_DISPLAY
@@ -137,6 +138,19 @@ static_assert(kDetailInfoY + kDetailSectionH <= kDetailButtonY,
 static_assert(kDetailGaugeDY + kDetailBarH < kDetailSectionH, "detail bars must fit");
 static_assert(kDetailInfoLine2Y + 8 <= kDetailButtonY, "detail info lines must fit");
 static_assert(kDetailButtonY + kDetailButtonH <= kScreenH, "detail buttons must fit");
+
+// Poll-log screen: a header with the server name, a scrollable list of poll
+// entries and a footer with the button hints. Font 1 is used throughout so the
+// raw command output stays readable.
+constexpr int kLogHeaderH = 28;
+constexpr int kLogFirstY = 30;
+constexpr int kLogFooterY = 222;
+constexpr int kLogLineH = 10;
+constexpr int kLogVisibleLines = (kLogFooterY - kLogFirstY) / kLogLineH;
+constexpr int kLogCharsPerLine = (kScreenW - 20) / 6;
+
+static_assert(kLogVisibleLines >= 10, "the log screen needs a usable viewport");
+static_assert(kLogCharsPerLine >= 20, "the log screen needs a usable line width");
 
 // System menu layout: one full-width row per item, with the instructions in
 // the footer.
@@ -297,6 +311,62 @@ String formatUptime(float seconds) {
   if (hours > 0) return String(hours) + "h " + String(minutes) + "m";
   if (minutes > 0) return String(minutes) + "m " + String(secs) + "s";
   return String(secs) + "s";
+}
+
+// The device has no RTC and no NTP sync, so poll timestamps are relative to
+// boot. "T+HH:MM:SS" makes that explicit without needing a date.
+String formatLogTime(uint32_t atMs) {
+  const uint32_t total = atMs / 1000;
+  const unsigned long hours = total / 3600;
+  const unsigned long minutes = (total % 3600) / 60;
+  const unsigned long seconds = total % 60;
+
+  char buffer[24];
+  snprintf(buffer, sizeof(buffer), "T+%02lu:%02lu:%02lu", hours, minutes, seconds);
+  return String(buffer);
+}
+
+// Word-wrap a log message into font-1 lines. Newlines are flattened first
+// because each poll entry is rendered as a single block of text.
+void appendWrappedLines(const String& text, int maxChars, std::vector<String>& out) {
+  if (maxChars < 1) return;
+
+  String normalized = text;
+  normalized.replace('\r', ' ');
+  normalized.replace('\n', ' ');
+  normalized.replace('\t', ' ');
+
+  String line;
+  int start = 0;
+  while (start <= static_cast<int>(normalized.length())) {
+    const int space = normalized.indexOf(' ', start);
+    String word = space < 0 ? normalized.substring(start) : normalized.substring(start, space);
+
+    // A single token longer than the line (e.g. a URL or a long error) is
+    // split into chunks instead of overflowing the panel.
+    while (static_cast<int>(word.length()) > maxChars) {
+      if (line.length() > 0) {
+        out.push_back(line);
+        line = "";
+      }
+      out.push_back(word.substring(0, maxChars));
+      word = word.substring(maxChars);
+    }
+
+    const String candidate = line.length() > 0 ? line + " " + word : word;
+    if (static_cast<int>(candidate.length()) > maxChars && line.length() > 0) {
+      out.push_back(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+
+    if (space < 0) break;
+    start = space + 1;
+  }
+
+  if (line.length() > 0) out.push_back(line);
+  if (out.empty()) out.push_back("");
 }
 
 // Round trip time in whole milliseconds (the lwIP ping session reports
@@ -527,6 +597,31 @@ void TftDashboard::update() {
     return;
   }
 
+  // The poll log is a snapshot of the last few SSH polls. Redraw it only on
+  // open, on scroll and when a new poll cycle completes.
+  if (view_ == View::Log) {
+    ServerConfig server;
+    if (!registry_.find(detailId_, server)) {
+      closeLog();
+      return;
+    }
+
+    if (!logFrameDrawn_) {
+      drawLogFrame();
+      logFrameDrawn_ = true;
+      logScroll_ = 0;
+      logCycleSeenMs_ = monitor_.lastCycleAtMs();
+      renderLog();
+    } else {
+      const uint32_t cycle = monitor_.lastCycleAtMs();
+      if (cycle != logCycleSeenMs_) {
+        logCycleSeenMs_ = cycle;
+        renderLog();
+      }
+    }
+    return;
+  }
+
   if (view_ == View::Splash) {
     // The splash stays visible while the station associates, which is also the
     // only time A opens the Wi-Fi setup screen.
@@ -724,13 +819,32 @@ void TftDashboard::updateHeader() {
 void TftDashboard::updateFooter(size_t pages) {
   const uint16_t color =
       (monitor_.isPolling() || monitor_.isPinging()) ? kWarn : (selecting_ ? kSelected : kMuted);
-  const String left = ellipsize(tft_, footerText(), 1, 232);
-  drawField(footerLeft_, left, 8, kFooterY + 4, 1, color, 8 + 232);
+
+  // The SSH poll progress bar occupies the right end of the footer, matching
+  // the width of the card gauges. It shows the per-server progress of an active
+  // SSH poll only and stays empty between polls (ping cycles never drive it).
+  // The page indicator moves just to its left.
+  constexpr int kPollBarH = 8;  // font 1 line height
+  const int barX = kScreenW - 8 - kGaugeWidth;
+  const int barY = kFooterY + 4;
+
+  const int pageRight = barX - 6;
+  const int pageClearX = pageRight - 26;
+  const int textRight = pageClearX - 4;
+
+  const String left = ellipsize(tft_, footerText(), 1, textRight - 8);
+  drawField(footerLeft_, left, 8, kFooterY + 4, 1, color, textRight);
 
   String label;
   if (pages > 1) label = String(page_ + 1) + "/" + String(pages);
-  drawRightField(footerPage_, label, kScreenW - 8, kFooterY + 4, kScreenW - 50, 42, 1,
-                 kMuted);
+  drawRightField(footerPage_, label, pageRight, kFooterY + 4, pageClearX, 26, 1, kMuted);
+
+  float progress = 0.0f;
+  if (monitor_.isPolling()) {
+    // Only an active SSH poll drives the bar; ping cycles never touch it.
+    progress = monitor_.pollProgress();
+  }
+  drawBar(tft_, barX, barY, kGaugeWidth, kPollBarH, progress * 100.0f, kYellow);
 }
 
 void TftDashboard::drawCardChrome(int x, int y, bool selected) {
@@ -1010,6 +1124,18 @@ void TftDashboard::handleButtons(uint32_t now) {
     return;
   }
 
+  if (view_ == View::Log) {
+    // Physical B (logical C) returns to the detail screen; physical A/C
+    // (logical A/B) scroll the wrapped output.
+    if (pressed & ButtonInput::kButtonC) {
+      closeLog();
+      return;
+    }
+    if (pressed & ButtonInput::kButtonA) scrollLog(-1);
+    if (pressed & ButtonInput::kButtonB) scrollLog(1);
+    return;
+  }
+
   if (view_ == View::Splash) {
     // A is only special on the boot splash; on the dashboard it stays free.
     if (pressed & ButtonInput::kButtonA) openSetup();
@@ -1026,7 +1152,8 @@ void TftDashboard::handleButtons(uint32_t now) {
 
   if (view_ == View::Detail) {
     // Same roles as the system menu: A/C move the highlighted action and B
-    // activates it. Back closes the screen; Log and Service are placeholders.
+    // activates it. Back closes the screen, Log opens the poll history and
+    // Service is a placeholder.
     if (pressed & ButtonInput::kButtonA) moveDetailButton(-1);
     if (pressed & ButtonInput::kButtonB) moveDetailButton(1);
     if (pressed & ButtonInput::kButtonC) activateDetailButton(now);
@@ -1340,9 +1467,11 @@ void TftDashboard::activateDetailButton(uint32_t now) {
       closeDetail(now);
       break;
     case kDetailButtonLog:
+      openLog();
+      break;
     case kDetailButtonService:
     default:
-      // Reserved for the log viewer and service actions.
+      // Reserved for service actions.
       break;
   }
 }
@@ -1560,6 +1689,104 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
             kDetailInfoLine2Y, 1, uptimeInfoColor, kDetailInfoColumn1End);
 
   tft_.endWrite();
+}
+
+void TftDashboard::openLog() {
+  if (detailId_.length() == 0) return;
+
+  view_ = View::Log;
+  logFrameDrawn_ = false;
+  logScroll_ = 0;
+  logLineCount_ = 0;
+  logCycleSeenMs_ = monitor_.lastCycleAtMs();
+  Serial.println(F("Log: poll log opened"));
+}
+
+void TftDashboard::closeLog() {
+  view_ = View::Detail;
+  resetDetail();
+  lastPageMs_ = millis();
+  Serial.println(F("Log: poll log closed"));
+}
+
+void TftDashboard::drawLogFrame() {
+  tft_.fillScreen(kPanel);
+  tft_.fillRect(0, 0, kScreenW, kLogHeaderH, kBg);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kBg);
+  tft_.drawString("POLL LOG", 8, 5, 2);
+
+  ServerConfig server;
+  String name;
+  if (registry_.find(detailId_, server)) name = server.displayName();
+  tft_.setTextDatum(TR_DATUM);
+  tft_.setTextColor(kMuted, kBg);
+  tft_.drawString(ellipsize(tft_, name, 1, 190), kScreenW - 8, 8, 1);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kMuted, kPanel);
+  tft_.drawString("A/C: scroll   B: back   (T+ = since boot)", 10, kLogFooterY, 1);
+}
+
+void TftDashboard::renderLog() {
+  const std::vector<MonitorService::PollLogEntry> entries = monitor_.pollLog(detailId_);
+
+  struct Line {
+    String text;
+    uint16_t color;
+  };
+  std::vector<Line> lines;
+  lines.reserve(entries.size() *
+                (MonitorService::kPollLogTextMax / kLogCharsPerLine + 3));
+
+  for (const auto& entry : entries) {
+    lines.push_back({formatLogTime(entry.atMs) + (entry.ok ? "  OK" : "  ERR"),
+                     entry.ok ? kOk : kErr});
+
+    std::vector<String> wrapped;
+    wrapped.reserve(MonitorService::kPollLogTextMax / kLogCharsPerLine + 2);
+    appendWrappedLines(entry.text, kLogCharsPerLine, wrapped);
+    for (const auto& line : wrapped) lines.push_back({line, kText});
+  }
+  if (lines.empty()) lines.push_back({"No polls yet.", kMuted});
+
+  logLineCount_ = lines.size();
+  const size_t maxScroll =
+      logLineCount_ > kLogVisibleLines ? logLineCount_ - kLogVisibleLines : 0;
+  if (logScroll_ > maxScroll) logScroll_ = maxScroll;
+
+  tft_.fillRect(0, kLogHeaderH, kScreenW, kLogFooterY - kLogHeaderH, kPanel);
+
+  tft_.setTextDatum(TL_DATUM);
+  for (size_t i = 0; i < kLogVisibleLines && logScroll_ + i < lines.size(); ++i) {
+    const Line& line = lines[logScroll_ + i];
+    tft_.setTextColor(line.color, kPanel);
+    tft_.drawString(line.text, 10, kLogFirstY + static_cast<int>(i) * kLogLineH, 1);
+  }
+
+  // Thin scroll indicator on the right edge when the log does not fit.
+  if (logLineCount_ > kLogVisibleLines) {
+    const int trackX = kScreenW - 6;
+    const int trackH = kLogVisibleLines * kLogLineH;
+    tft_.fillRect(trackX, kLogFirstY, 2, trackH, kPanel2);
+    const int thumbH = static_cast<int>(trackH * kLogVisibleLines / logLineCount_);
+    const int thumbY = kLogFirstY + static_cast<int>(trackH * logScroll_ / logLineCount_);
+    tft_.fillRect(trackX, thumbY, 2, thumbH < 4 ? 4 : thumbH, kAccent);
+  }
+}
+
+void TftDashboard::scrollLog(int delta) {
+  if (logLineCount_ <= kLogVisibleLines) return;
+
+  const size_t maxScroll = logLineCount_ - kLogVisibleLines;
+  int next = static_cast<int>(logScroll_) + delta;
+  if (next < 0) next = 0;
+  if (next > static_cast<int>(maxScroll)) next = static_cast<int>(maxScroll);
+  if (static_cast<size_t>(next) == logScroll_) return;
+
+  logScroll_ = static_cast<size_t>(next);
+  renderLog();
 }
 
 void TftDashboard::drawSystemMenu() {
