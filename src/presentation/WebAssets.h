@@ -102,12 +102,15 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
-  <div id="empty" class="empty" hidden>No servers configured. <a href="/servers">Add one</a>.</div>
+  <div id="empty" class="empty" hidden><span id="emptyText">No servers configured.</span>
+    <a id="emptyLink" href="/servers">Add one</a>.</div>
 </div>
 <script>
 (function () {
   var rows = document.getElementById('rows');
   var empty = document.getElementById('empty');
+  var emptyText = document.getElementById('emptyText');
+  var emptyLink = document.getElementById('emptyLink');
   var status = document.getElementById('status');
   var pollBtn = document.getElementById('poll');
   var failureThreshold = 3;
@@ -291,8 +294,13 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
   function render(data) {
     failureThreshold = isNumber(data.failureThreshold) ? data.failureThreshold : 3;
     rows.replaceChildren();
+    var enabledCount = 0;
     for (var i = 0; i < data.servers.length; i++) {
       var server = data.servers[i];
+      // The dashboard only shows servers that are actively monitored; paused
+      // servers remain available on the Servers page.
+      if (!server.enabled) continue;
+      enabledCount++;
       var tr = document.createElement('tr');
       tr.appendChild(serverCell(server));
       tr.appendChild(statusCell(server));
@@ -305,7 +313,14 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
       tr.appendChild(last);
       rows.appendChild(tr);
     }
-    empty.hidden = data.servers.length > 0;
+    empty.hidden = enabledCount > 0;
+    if (data.servers.length > 0) {
+      emptyText.textContent = 'No enabled servers.';
+      emptyLink.textContent = 'Manage servers';
+    } else {
+      emptyText.textContent = 'No servers configured.';
+      emptyLink.textContent = 'Add one';
+    }
     if (data.polling) {
       status.textContent = 'Polling servers\u2026';
       status.className = 'polling';

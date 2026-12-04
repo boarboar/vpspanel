@@ -87,7 +87,9 @@ If you connect the optional TFT panel, wire it as described in
 | `/api/poll`       | `POST` to request an immediate SSH and ping cycle                    |
 
 Server entries can be **paused** instead of deleted; paused hosts keep their
-last measurement and are skipped by the poller.
+last measurement and are skipped by the poller. The dashboard lists only
+enabled servers; paused hosts remain on the **Servers** page so they can be
+re-enabled.
 
 The dashboard uses the same failure tolerance as the TFT panel: after a
 successful poll, the first two consecutive SSH or ping failures keep the `OK`
@@ -117,8 +119,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   counted independently. While SSH is merely suspect (below the error
   threshold), the card keeps its CPU/memory/disk gauges and only dims them; the
   last poll error replaces the gauges once the threshold is reached.
-  Paused servers are omitted from the panel (they stay visible in the web UI),
-  so they never take a card, a page slot or a selection stop.
+  Paused servers are omitted from the panel (they stay visible on the web
+  Servers page), so they never take a card, a page slot or a selection stop.
 - Footer: both poll intervals (`ssh 60s / ping 15s`), `polling...`/`pinging...`
   or the age of the last SSH cycle, and `page x/y`.
 - With more than four servers the view rotates to the next page every 7 s;
