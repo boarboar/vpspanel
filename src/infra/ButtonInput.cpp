@@ -35,8 +35,9 @@ void ButtonInput::begin() {
     State& state = buttons_[i];
     const int pin = pinFor(i);
     if (pin < 0) {
-      state.candidate = state.stable = false;
-      state.candidateSinceMs = now;
+      state.history = 0;
+      state.stable = false;
+      state.stableSinceMs = now;
       continue;
     }
 
@@ -48,8 +49,9 @@ void ButtonInput::begin() {
 
     // A button that is already held during begin() is the initial state, not a
     // press. It has to be released and pressed again to generate an event.
-    state.candidate = state.stable = readPressed(pin);
-    state.candidateSinceMs = now;
+    const bool pressed = readPressed(pin);
+    state.history = pressed ? kHistoryMask : 0;
+    state.stable = pressed;
     state.stableSinceMs = now;
   }
 
@@ -101,21 +103,21 @@ void ButtonInput::sample() {
     State& state = buttons_[i];
     const bool level = readPressed(pin);
 
-    if (level != state.candidate) {
-      // The pin moved; restart the stability timer. Bounce keeps resetting it,
-      // so only a level that survives kDebounceMs is accepted.
-      state.candidate = level;
-      state.candidateSinceMs = now;
-      continue;
-    }
+    // Slide the sample into the history and decide by majority. A single bad
+    // sample shifts the count by one instead of resetting the whole timer, so
+    // noise on the release edge can no longer hold a button pressed forever.
+    state.history = static_cast<uint16_t>(
+        ((state.history << 1) | (level ? 1u : 0u)) & kHistoryMask);
+    const uint8_t pressedSamples = static_cast<uint8_t>(
+        __builtin_popcount(static_cast<unsigned>(state.history)));
 
-    if (state.candidate != state.stable &&
-        (now - state.candidateSinceMs) >= kDebounceMs) {
-      state.stable = state.candidate;
+    if (!state.stable && pressedSamples >= kPressSamples) {
+      state.stable = true;
       state.stableSinceMs = now;
-      if (state.stable) {
-        pressed |= roleFor(i);
-      }
+      pressed |= roleFor(i);
+    } else if (state.stable && pressedSamples <= kReleaseSamples) {
+      state.stable = false;
+      state.stableSinceMs = now;
     }
 
     if (state.stable) stableRoles |= roleFor(i);

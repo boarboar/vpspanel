@@ -10,10 +10,15 @@
 // full-screen SPI refresh blocks the display task for tens of milliseconds, and
 // a tap that started and ended inside one of those refreshes used to be lost.
 //
-// A level change only counts once the pin has stayed at the new level for
-// kDebounceMs. That filters contact bounce on both edges, including the bounce
-// when a button is released (which used to be reported as a second, phantom
-// press). Holding a button down does not repeat.
+// The debouncer keeps a short history of samples and decides by majority
+// instead of requiring the pin to stay at one level without interruption. A
+// press is accepted once at least kPressSamples of the last kHistoryBits
+// samples read pressed; it is released once at most kReleaseSamples do. This
+// still filters contact bounce, but a single noisy sample can no longer keep a
+// released button stuck "pressed". With the old continuous-stability rule that
+// could happen indefinitely, so the next press produced no new event until the
+// line happened to be quiet for a whole debounce interval -- the "button works,
+// then needs several attempts" failure.
 class ButtonInput {
  public:
   // Logical roles. The physical B and C buttons can trade roles with
@@ -38,15 +43,29 @@ class ButtonInput {
 
  private:
   struct State {
-    bool candidate = false;         // latest sampled level
+    // Recent samples, newest in bit 0; a set bit means "pressed". Keeping the
+    // whole history (instead of just the last level) is what makes the vote
+    // tolerant of an isolated bounce or noise spike on either edge.
+    uint16_t history = 0;
     bool stable = false;            // debounced level
-    uint32_t candidateSinceMs = 0;  // when candidate last changed
     uint32_t stableSinceMs = 0;     // when the stable level last changed
   };
 
   static constexpr uint8_t kButtonCount = 3;
   static constexpr uint32_t kSamplePeriodMs = 2;
-  static constexpr uint32_t kDebounceMs = 20;
+  static constexpr uint8_t kHistoryBits = 16;
+  static constexpr uint16_t kHistoryMask = (1u << kHistoryBits) - 1u;
+  // 10 of 16 samples (about 20 ms) must read pressed to accept a press, the
+  // same latency as the old continuous-stability rule. Because the samples do
+  // not have to be consecutive, a short burst of bounce or noise can no longer
+  // postpone the press indefinitely.
+  static constexpr uint8_t kPressSamples = 10;
+  // A pressed button is released once at most 5 of the last 16 samples still
+  // read pressed (about 22 ms of a released majority). The hysteresis gap
+  // between the two thresholds keeps a noisy line from oscillating, while the
+  // non-consecutive vote means a single spike can no longer latch the button
+  // pressed and swallow every following press.
+  static constexpr uint8_t kReleaseSamples = 5;
   // Two buttons only form the A+B chord when they were pressed within this
   // window. Holding A and pressing B later must report B normally instead of
   // silently turning the pair into a chord.

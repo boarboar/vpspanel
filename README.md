@@ -159,8 +159,10 @@ rest of their state.
 ### Buttons
 
 Three momentary buttons connect between the GPIO and GND (the internal
-pull-ups are enabled). GPIO 2 is a strapping pin with a weak internal pull-up;
-if the GPIO 2 button lead is long, add an external 10k pull-up to 3V3.
+pull-ups are enabled). The C3 internal pull-ups are weak (about 45k) on every
+input; if any button lead is long or the line is noisy, add an external 10k
+pull-up from that GPIO to 3V3. This matters most for GPIO 2, which is a
+strapping pin that must stay high during boot when its button is released.
 
 | Button | ESP32-C3 | Function                                                     |
 | ------ | -------- | ------------------------------------------------------------ |
@@ -294,8 +296,12 @@ source. If colours are inverted (light background instead of dark), add
 
 The panel is drawn from its own 10 KB FreeRTOS task, so a slow SPI refresh never
 blocks HTTP responses or the SSH poller. A separate tiny task samples the three
-buttons every 2 ms and requires a level to stay stable for 20 ms, so neither a
-long redraw nor contact bounce can swallow or duplicate a tap.
+buttons every 2 ms and debounces them with a 16-sample majority vote: about
+20 ms of mostly-pressed samples accepts a press, and about 22 ms of
+mostly-released samples accepts the release. Unlike a "must stay stable for
+20 ms" rule, a single noisy sample cannot hold a released button latched as
+pressed (which used to make the next press disappear), so neither a long redraw
+nor contact bounce can swallow or duplicate a tap.
 
 ## Built-in status LED
 
@@ -386,8 +392,8 @@ different presentation (MQTT, display, etc.) only needs to observe
   redraws the TFT at its own pace and never touches the network. The panel is
   initialised from `setup()` before Wi-Fi, then handed over to this task.
 - **Button task** — 2 KB stack, samples the A/B/C pins every 2 ms and debounces
-  them independently of the display, so a tap is not lost while the panel is
-  being redrawn.
+  them with a 16-sample majority vote, independently of the display, so a tap
+  is not lost while the panel is being redrawn and noise cannot latch a button.
 - **Status LED** — no task of its own: non-blocking `StatusLed::update()` calls
   from the loop task and the boot-time Wi-Fi connect loop drive the blink.
 - Shared state (`ServerRegistry`, latest metrics) is protected by FreeRTOS
@@ -456,8 +462,9 @@ Free heap: 245000 bytes
 - The remote command is a single line in
   `src/infra/SshMetricsProvider.cpp`; extend the parser in
   `src/domain/MetricsParser.cpp` if you add metrics.
-- Display refresh (1 s), paging interval (7 s), button sampling (2 ms), button
-  debounce (20 ms) and servers per page are constants in
+- Display refresh (1 s), paging interval (7 s), button sampling (2 ms), the
+  button debounce window (16 samples, about 20 ms press / 22 ms release) and
+  servers per page are constants in
   `src/presentation/TftDashboard.cpp` / `src/infra/ButtonInput.h`; the
   Selection-mode timeout is in `src/config/input_config.h`, and the setup
   keyboard layout/pages are in `src/presentation/WifiSetupDialog.cpp`. The

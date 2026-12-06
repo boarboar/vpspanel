@@ -13,11 +13,13 @@
 //   C        GPIO 2
 //   common   GND
 //
-// Set a pin to -1 to disable that button. Note that GPIO 2 is one of the C3
-// strapping pins: with the button released the pull-up keeps it high during
-// boot, which is what the bootloader expects. Its internal pull-up is weak
-// (about 45k); if the GPIO 2 button wire is long or the line is noisy, add an
-// external 10k pull-up from GPIO 2 to 3V3.
+// Set a pin to -1 to disable that button. The C3 internal pull-ups are weak
+// (about 45k) on every input, so if a button lead is long or the line is noisy,
+// add an external 10k pull-up from that GPIO to 3V3. This matters most for
+// GPIO 2: it is one of the C3 strapping pins, and with the button released the
+// pull-up must keep it high during boot, which is what the bootloader expects.
+// The debouncer tolerates short noise bursts, but a permanently floating line
+// still cannot be told apart from a held button.
 #define VPSPANEL_BUTTON_A_PIN 0
 #define VPSPANEL_BUTTON_B_PIN 1
 #define VPSPANEL_BUTTON_C_PIN 2
