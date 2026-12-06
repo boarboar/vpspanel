@@ -73,11 +73,13 @@ bool MetricsParser::parse(const String& output, ServerMetrics& metrics) {
   metrics.cpuPercent = NAN;
   metrics.load1 = NAN;
   metrics.cpuCores = NAN;
+  metrics.cpuModel = "";
   metrics.memUsedMb = NAN;
   metrics.memTotalMb = NAN;
   metrics.diskUsedMb = NAN;
   metrics.diskTotalMb = NAN;
   metrics.uptimeSec = NAN;
+  metrics.tcpSessions = NAN;
   metrics.error = "";
 
   String value;
@@ -94,9 +96,19 @@ bool MetricsParser::parse(const String& output, ServerMetrics& metrics) {
     float cores = 0;
     if (toNumber(value, cores) && cores > 0) metrics.cpuCores = cores;
   }
+  if (extractToken(output, "CPU_MODEL:", value)) {
+    // The command replaces spaces with underscores so the model fits into the
+    // whitespace-delimited key/value stream.
+    value.replace("_", " ");
+    metrics.cpuModel = value;
+  }
   if (extractToken(output, "UPTIME:", value)) {
     float uptime = 0;
     if (toNumber(value, uptime) && uptime >= 0) metrics.uptimeSec = uptime;
+  }
+  if (extractToken(output, "TCP:", value)) {
+    float sessions = 0;
+    if (toNumber(value, sessions) && sessions >= 0) metrics.tcpSessions = sessions;
   }
   if (extractToken(output, "CPU:", value)) parseCpu(value, metrics);
 

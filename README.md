@@ -132,12 +132,13 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
 - The panel is initialised before the Wi-Fi association and shows a splash
   screen with the SSID it is about to join, so it is never blank during boot.
 - A full-screen per-server detail view. The identity block uses two compact
-  lines: the name with the endpoint, then SSH availability, ping
-  reachability/RTT and the rolling one hour average RTT on one line. Below it
-  are the CPU (usage with a bar, load average and core count), memory and disk
-  (used/total/percentage with a bar, like memory) sections. The info section
-  uses two columns for SSH, ping (with consecutive failure count and last
-  error) and server uptime. A bottom action row offers **Back**, **Log** and
+  lines: the name with the server uptime and the endpoint, then SSH
+  availability, ping reachability/RTT and the rolling one hour average RTT in
+  round brackets. Below it are the CPU (model, usage with a bar, load average
+  and core count), memory and disk (used/total/percentage with a bar, like
+  memory) sections. The info section uses two columns for SSH, ping (with
+  consecutive failure count and last error) and the number of active TCP
+  sessions reported by `ss`. A bottom action row offers **Back**, **Log** and
   **Service**; **Back** is selected by default and closes the view, **Log**
   opens the SSH poll history, and **Service** is a placeholder. Opened from
   Selection mode with button C.
@@ -345,7 +346,7 @@ src/
 │   ├── ServerMetrics.h          one SSH measurement (plain data)
 │   ├── PingResult.h             one ICMP reachability measurement (plain data)
 │   ├── HealthStatus.h           OK/warning/error levels and failure threshold
-│   ├── MetricsParser.{h,cpp}    parses "LOAD:.. RAM:.. DISK:.. CORES:.. UPTIME:.. CPU:.."
+│   ├── MetricsParser.{h,cpp}    parses "LOAD:.. RAM:.. DISK:.. CORES:.. CPU_MODEL:.. UPTIME:.. TCP:.. CPU:.."
 │   ├── ServerStore.h            persistence port (interface)
 │   ├── ServerRegistry.{h,cpp}   thread-safe server list + settings CRUD
 │   ├── IMetricsProvider.h       SSH metrics transport port (interface)

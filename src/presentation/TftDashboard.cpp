@@ -86,15 +86,23 @@ constexpr uint32_t kDetailRefreshMs = 250;
 // even if the boot-time Wi-Fi attempt has already finished.
 constexpr uint32_t kSplashResumeHoldMs = 2000;
 
-// Detail screen layout: two compact identity lines (name and endpoint, then
-// availability/ping/average), three usage sections (CPU, memory, disk) and a
-// two-column info section. The bottom row holds the Back/Log/Service actions.
+// Detail screen layout: two compact identity lines (name with uptime and the
+// endpoint, then availability/ping/average), three usage sections (CPU, memory,
+// disk) and a two-column info section. The bottom row holds the
+// Back/Log/Service actions.
 constexpr int kDetailHeaderH = 28;
 constexpr int kDetailIdentityY = 30;
-constexpr int kDetailIdentityMaxWidth = 160;
+constexpr int kDetailIdentityMaxWidth = 110;
 constexpr int kDetailEndpointClearX = 177;
 constexpr int kDetailEndpointClearW = 133;
+constexpr int kDetailUptimeRight = kDetailEndpointClearX - 6;
 constexpr int kDetailStatsY = 50;
+constexpr int kDetailPingX = 88;
+constexpr int kDetailPingMaxWidth = 74;
+constexpr int kDetailPingClearX = 164;
+constexpr int kDetailAvgRightX = 268;
+constexpr int kDetailAvgClearX = 166;
+constexpr int kDetailAvgClearW = kDetailAvgRightX - kDetailAvgClearX;
 constexpr int kDetailChipClearX = 270;
 constexpr int kDetailChipClearW = 40;
 constexpr int kDetailIdentityDividerY = 64;
@@ -1483,10 +1491,25 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
 
   tft_.startWrite();
 
-  // ---- identity: name and endpoint share the first line -----------------
+  // ---- identity: name, uptime and endpoint share the first line ---------
   const String name = ellipsize(tft_, server.displayName(), 2, kDetailIdentityMaxWidth);
+  const bool nameChanged = !detail_.name.valid || detail_.name.text != name;
   drawField(detail_.name, name, 10, kDetailIdentityY, 2, kText,
             kDetailEndpointClearX - 4);
+  if (nameChanged) detail_.uptime.valid = false;
+
+  String uptimeText;
+  uint16_t uptimeColor = kMuted;
+  if (!isnan(metrics.uptimeSec)) {
+    uptimeText = "up " + formatUptime(metrics.uptimeSec);
+    uptimeColor = kText;
+  } else {
+    uptimeText = "up n/a";
+  }
+  const int uptimeX = 10 + tft_.textWidth(name, 2) + 8;
+  drawField(detail_.uptime,
+            ellipsize(tft_, uptimeText, 1, kDetailUptimeRight - uptimeX), uptimeX,
+            kDetailIdentityY + 4, 1, uptimeColor, kDetailUptimeRight);
 
   String endpoint = server.user.length() > 0 ? server.user + "@" + server.endpoint()
                                              : server.endpoint();
@@ -1505,25 +1528,30 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
   String pingText;
   uint16_t pingColor = kMuted;
   formatPingLong(snapshot.ping, server.enabled, pingText, pingColor);
-  drawField(detail_.ping, ellipsize(tft_, pingText, 1, 88), 88, kDetailStatsY, 1,
-            pingColor, 176);
+  drawField(detail_.ping, ellipsize(tft_, pingText, 1, kDetailPingMaxWidth),
+            kDetailPingX, kDetailStatsY, 1, pingColor, kDetailPingClearX);
 
   String avgText;
   uint16_t avgColor = kMuted;
   if (!isnan(ping.avgRtt1h)) {
-    avgText = "1hr avg " + formatRtt(ping.avgRtt1h) + " ms";
+    avgText = "(" + formatRtt(ping.avgRtt1h) + " ms)";
     avgColor = kText;
   } else {
-    avgText = "1hr avg n/a";
+    avgText = "(n/a)";
   }
-  drawRightField(detail_.avgRtt, ellipsize(tft_, avgText, 1, 88), 266,
-                 kDetailStatsY, 178, 88, 1, avgColor);
+  drawRightField(detail_.avgRtt, ellipsize(tft_, avgText, 1, kDetailAvgClearW),
+                 kDetailAvgRightX, kDetailStatsY, kDetailAvgClearX, kDetailAvgClearW,
+                 1, avgColor);
 
   drawRightField(detail_.chip, sshLabel(sshLevel), kScreenW - 10, kDetailStatsY,
                  kDetailChipClearX, kDetailChipClearW, 1, healthColor(sshLevel));
 
-  // ---- CPU: usage gauge, load average and core count ---------------------
+  // ---- CPU: model, usage gauge, load average and core count --------------
   const int cpuY = kDetailCpuY + kDetailValueDY;
+  const String cpuModel = metrics.cpuModel.length() > 0 ? metrics.cpuModel : "n/a";
+  drawField(detail_.cpuModel,
+            ellipsize(tft_, cpuModel, 1, kScreenW - 10 - 34), 34,
+            kDetailCpuY + kDetailTitleDY, 1, kMuted, kScreenW - 10);
   if (!isnan(metrics.cpuPercent)) {
     const float percent = metrics.cpuPercent;
     const String cpu = String(static_cast<int>(lroundf(percent))) + "%";
@@ -1624,7 +1652,7 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
     }
   }
 
-  // ---- info: one line each for SSH, ping and uptime -----------------------
+  // ---- info: one line each for SSH, ping and TCP sessions -----------------
   const HealthLevel pingLevel = healthLevel(server.enabled, ping.valid, ping.reachable,
                                             ping.everReachable, ping.consecutiveFailures);
 
@@ -1648,13 +1676,13 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
-  String uptimeInfo;
-  uint16_t uptimeInfoColor = kMuted;
-  if (!isnan(metrics.uptimeSec)) {
-    uptimeInfo = "UPTIME: " + formatUptime(metrics.uptimeSec);
-    uptimeInfoColor = kText;
+  String tcpInfo;
+  uint16_t tcpInfoColor = kMuted;
+  if (!isnan(metrics.tcpSessions)) {
+    tcpInfo = "TCP: " + String(static_cast<int>(lroundf(metrics.tcpSessions))) + " active";
+    tcpInfoColor = kText;
   } else {
-    uptimeInfo = "UPTIME: n/a";
+    tcpInfo = "TCP: n/a";
   }
 
   String pingInfo;
@@ -1676,7 +1704,7 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
-  // Two columns: SSH and ping share the first row, uptime sits below them.
+  // Two columns: SSH and ping share the first row, TCP sessions sit below SSH.
   drawField(detail_.info,
             ellipsize(tft_, sshInfo, 1, kDetailInfoColumn1End - 10), 10,
             kDetailInfoLine1Y, 1, sshInfoColor, kDetailInfoColumn1End);
@@ -1684,9 +1712,9 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
             ellipsize(tft_, pingInfo, 1, kDetailInfoColumn2End - kDetailInfoColumn2X),
             kDetailInfoColumn2X, kDetailInfoLine1Y, 1, pingInfoColor,
             kDetailInfoColumn2End);
-  drawField(detail_.uptime,
-            ellipsize(tft_, uptimeInfo, 1, kDetailInfoColumn1End - 10), 10,
-            kDetailInfoLine2Y, 1, uptimeInfoColor, kDetailInfoColumn1End);
+  drawField(detail_.tcpInfo,
+            ellipsize(tft_, tcpInfo, 1, kDetailInfoColumn1End - 10), 10,
+            kDetailInfoLine2Y, 1, tcpInfoColor, kDetailInfoColumn1End);
 
   tft_.endWrite();
 }

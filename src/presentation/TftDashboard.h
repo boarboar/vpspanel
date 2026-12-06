@@ -125,13 +125,15 @@ class TftDashboard {
     TextField availability;  // "AVAIL 99%" on the stats row
     TextField cpu;           // percentage
     TextField load;          // "LA 1.24"
+    TextField cpuModel;      // CPU model name
     TextField cores;         // "8 cores"
     TextField mem;
     TextField disk;
     TextField info;      // SSH state or failure summary
     TextField pingInfo;  // PING state: RTT or failure summary
     TextField avgRtt;    // rolling one hour average RTT
-    TextField uptime;    // server uptime from /proc/uptime
+    TextField uptime;    // server uptime, shown next to the server name
+    TextField tcpInfo;   // established TCP sessions from ss
     int cpuBarFilled = -1;
     uint16_t cpuBarColor = 0;
     int barFilled = -1;
