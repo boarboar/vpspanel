@@ -127,6 +127,9 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   footer line height, and shows per-server progress only while an SSH poll is
   running. It is reset to empty when that poll session finishes; ping cycles do
   not affect it.
+- Header: current local time (`HH:MM:SS`) next to the IP address. The ESP32
+  internal RTC is synchronised from NTP every hour; the default timezone is
+  GMT+3 and stays at a fixed offset (no daylight saving).
 - With more than four servers the view rotates to the next page every 7 s;
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
@@ -147,9 +150,11 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
 
 The **Log** action on the detail screen shows the five most recent SSH polls
 for that server, newest first. Each entry starts with a `T+HH:MM:SS` timestamp
-measured since the device booted (there is no RTC or NTP sync) and an `OK` or
-`ERR` marker, followed by the raw output of the remote stats command or the
-error message returned by a failed poll. Long output is wrapped and the view
+measured since the device booted, the matching local world time in round
+brackets (`(HH:MM:SS)`) once NTP has synced, and an `OK` or `ERR` marker,
+followed by the raw output of the remote stats command or the error message
+returned by a failed poll. Polls recorded before the first sync show no world
+time. Long output is wrapped and the view
 scrolls with A/C; B returns to the detail screen.
 
 The history is bounded: at most five entries are kept per server and each
@@ -269,6 +274,13 @@ flags in `platformio.ini`; change both to match your board. Avoid GPIO 2, 8 and 
   `VPSPANEL_BUTTON_B_PIN`, `VPSPANEL_BUTTON_C_PIN`,
   `VPSPANEL_BUTTON_ACTIVE_LOW`), the B/C role swap (`VPSPANEL_SWAP_B_C`) and
   the Selection-mode timeout.
+- `src/config/time_config.h` — world clock defaults:
+  - `VPSPANEL_TZ` — POSIX timezone string, default `"UTC-3"` (GMT+3; POSIX
+    inverts the sign). Change it for another fixed-offset zone, or use a full
+    POSIX rule (e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) for daylight saving.
+  - `VPSPANEL_NTP_SERVER1` / `VPSPANEL_NTP_SERVER2` — NTP servers, default
+    `pool.ntp.org` and `time.google.com`.
+  - `VPSPANEL_NTP_SYNC_INTERVAL_MS` — resync period, default one hour.
 - `platformio.ini` — the matching `-DTFT_*` / `-DUSER_SETUP_LOADED` build flags
   that configure the **TFT_eSPI library
   itself** (driver, 240x320 size, pins, 40 MHz SPI, fonts 1/2/4).
@@ -338,6 +350,7 @@ src/
 │   ├── display_config.h             TFT enable flag, pins, rotation
 │   ├── input_config.h               button pins, active level, selection timeout
 │   ├── led_config.h                 built-in status LED pin / polarity
+│   ├── time_config.h                default timezone, NTP servers, sync interval
 │   ├── wifi_credentials.example.h   template (committed)
 │   └── wifi_credentials.h           real credentials (git-ignored)
 ├── domain/                      business logic, no Arduino UI/HTTP/storage code
@@ -346,6 +359,7 @@ src/
 │   ├── ServerMetrics.h          one SSH measurement (plain data)
 │   ├── PingResult.h             one ICMP reachability measurement (plain data)
 │   ├── HealthStatus.h           OK/warning/error levels and failure threshold
+│   ├── WorldTime.h              internal-RTC wall clock validity and epoch access
 │   ├── MetricsParser.{h,cpp}    parses "LOAD:.. RAM:.. DISK:.. CORES:.. CPU_MODEL:.. UPTIME:.. TCP:.. CPU:.."
 │   ├── ServerStore.h            persistence port (interface)
 │   ├── ServerRegistry.{h,cpp}   thread-safe server list + settings CRUD

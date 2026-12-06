@@ -1,7 +1,8 @@
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
-#include "esp_bt.h"
+#include <esp_bt.h>
+#include <esp_sntp.h>
 
 #if __has_include("config/wifi_credentials.h")
 #include "config/wifi_credentials.h"
@@ -12,6 +13,7 @@
 #include "libssh_esp32.h"
 
 #include "config/display_config.h"
+#include "config/time_config.h"
 #include "domain/MonitorService.h"
 #include "domain/ServerRegistry.h"
 #include "infra/NvsServerStore.h"
@@ -90,6 +92,20 @@ void startMdns() {
     MDNS.addService("http", "tcp", 80);
   }
   consoleView.printMdns(mdnsStarted);
+}
+
+// Start (or restart after a reconnect) the SNTP client. The ESP32 internal RTC
+// keeps the time between syncs; every successful NTP update also corrects any
+// drift, so losing Wi-Fi for a while does not stop the clock.
+void startTimeSync() {
+  configTzTime(VPSPANEL_TZ, VPSPANEL_NTP_SERVER1, VPSPANEL_NTP_SERVER2);
+  // Apply the hourly interval to the SNTP client that configTzTime just
+  // started; without the restart the new value waits for the current interval.
+  sntp_set_sync_interval(kVpspanelNtpSyncIntervalMs);
+  sntp_restart();
+  Serial.printf("Time: NTP sync started (every %lu min, TZ %s)\n",
+                static_cast<unsigned long>(kVpspanelNtpSyncIntervalMs / 60000UL),
+                VPSPANEL_TZ);
 }
 
 // Starts a fresh association attempt.
@@ -196,6 +212,7 @@ void connectWifiDuringBoot() {
     consoleView.printWifiConnected(WiFi.localIP().toString());
     wifiWasConnected = true;
     startMdns();
+    startTimeSync();
   } else {
     Serial.println(F("\nWi-Fi: not connected yet, retrying in the background"));
   }
@@ -215,6 +232,7 @@ void maintainWifi() {
       }
       consoleView.printWifiConnected(WiFi.localIP().toString());
       startMdns();
+      startTimeSync();
       wifiWasConnected = true;
       wifiRetryCount = 0;
       monitor.requestPoll();

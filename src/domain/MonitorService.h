@@ -33,7 +33,8 @@ class MonitorService {
   // the raw command output on success or the provider's error message on
   // failure. At most kPollLogEntries are kept per server.
   struct PollLogEntry {
-    uint32_t atMs = 0;  // millis() when the poll finished
+    uint32_t atMs = 0;          // millis() when the poll finished
+    uint32_t worldTimeSec = 0;  // Unix time of the poll, 0 when NTP was not synced
     bool ok = false;
     String text;
   };

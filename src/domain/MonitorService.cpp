@@ -2,6 +2,8 @@
 
 #include <set>
 
+#include "domain/WorldTime.h"
+
 namespace {
 
 uint32_t markMillis() {
@@ -139,6 +141,7 @@ void MonitorService::pollAll() {
       PollLog& log = pollLogs_[server.id];
       PollLogEntry& entry = log.entries[log.next];
       entry.atMs = metrics.polledAtMs;
+      entry.worldTimeSec = WorldTime::now();
       entry.ok = metrics.ok;
       entry.text = text;
       log.next = static_cast<uint8_t>((log.next + 1) % kPollLogEntries);

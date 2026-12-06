@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <set>
 
 #if VPSPANEL_HAS_DISPLAY
@@ -11,6 +12,7 @@
 
 #include "config/input_config.h"
 #include "domain/HealthStatus.h"
+#include "domain/WorldTime.h"
 #include "presentation/TftTheme.h"
 
 // TFT_eSPI gets its pins from platformio.ini build_flags. These asserts fail
@@ -321,8 +323,9 @@ String formatUptime(float seconds) {
   return String(secs) + "s";
 }
 
-// The device has no RTC and no NTP sync, so poll timestamps are relative to
-// boot. "T+HH:MM:SS" makes that explicit without needing a date.
+// Poll timestamps stay relative to boot even when world time is available, so
+// the log remains meaningful before the first NTP sync. "T+HH:MM:SS" makes the
+// reference point explicit without needing a date.
 String formatLogTime(uint32_t atMs) {
   const uint32_t total = atMs / 1000;
   const unsigned long hours = total / 3600;
@@ -333,6 +336,24 @@ String formatLogTime(uint32_t atMs) {
   snprintf(buffer, sizeof(buffer), "T+%02lu:%02lu:%02lu", hours, minutes, seconds);
   return String(buffer);
 }
+
+// Local wall-clock time from the internal RTC, kept in sync by SNTP. Before the
+// first successful sync the RTC is at the epoch, so show placeholders instead
+// of a plausible-looking 1970 time.
+String formatClockTime(uint32_t epochSec) {
+  if (!WorldTime::isValid(epochSec)) return "--:--:--";
+
+  const time_t when = static_cast<time_t>(epochSec);
+  struct tm local;
+  if (localtime_r(&when, &local) == nullptr) return "--:--:--";
+
+  char buffer[12];
+  snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", local.tm_hour, local.tm_min,
+           local.tm_sec);
+  return String(buffer);
+}
+
+String formatClockTime() { return formatClockTime(WorldTime::now()); }
 
 // Word-wrap a log message into font-1 lines. Newlines are flattened first
 // because each poll entry is rendered as a single block of text.
@@ -811,6 +832,7 @@ void TftDashboard::ensureChrome() {
   tft_.drawString("VPS MONITOR", 8, 4, 2);
 
   headerRight_.valid = false;
+  headerTime_.valid = false;
   footerLeft_.valid = false;
   footerPage_.valid = false;
   chromeDrawn_ = true;
@@ -820,6 +842,7 @@ void TftDashboard::updateHeader() {
   const String ip = WiFi.localIP().toString();
   const bool online = WiFi.status() == WL_CONNECTED && ip != "0.0.0.0";
 
+  drawField(headerTime_, formatClockTime(), 104, 4, 2, kText, kScreenW - 148);
   drawRightField(headerRight_, online ? ip : String("WiFi offline"), kScreenW - 8, 8,
                  kScreenW - 148, 140, 1, online ? kMuted : kErr);
 }
@@ -1391,6 +1414,7 @@ void TftDashboard::invalidateDashboard() {
   chromeDrawn_ = false;
   emptyDrawn_ = false;
   headerRight_ = TextField{};
+  headerTime_ = TextField{};
   footerLeft_ = TextField{};
   footerPage_ = TextField{};
   emptyUrl_ = TextField{};
@@ -1754,7 +1778,7 @@ void TftDashboard::drawLogFrame() {
 
   tft_.setTextDatum(TL_DATUM);
   tft_.setTextColor(kMuted, kPanel);
-  tft_.drawString("A/C: scroll   B: back   (T+ = since boot)", 10, kLogFooterY, 1);
+  tft_.drawString("A/C: scroll   B: back   T+ boot, () world time", 8, kLogFooterY, 1);
 }
 
 void TftDashboard::renderLog() {
@@ -1769,8 +1793,11 @@ void TftDashboard::renderLog() {
                 (MonitorService::kPollLogTextMax / kLogCharsPerLine + 3));
 
   for (const auto& entry : entries) {
-    lines.push_back({formatLogTime(entry.atMs) + (entry.ok ? "  OK" : "  ERR"),
-                     entry.ok ? kOk : kErr});
+    String stamp = formatLogTime(entry.atMs);
+    if (WorldTime::isValid(entry.worldTimeSec)) {
+      stamp += " (" + formatClockTime(entry.worldTimeSec) + ")";
+    }
+    lines.push_back({stamp + (entry.ok ? "  OK" : "  ERR"), entry.ok ? kOk : kErr});
 
     std::vector<String> wrapped;
     wrapped.reserve(MonitorService::kPollLogTextMax / kLogCharsPerLine + 2);

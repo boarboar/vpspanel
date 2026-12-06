@@ -218,6 +218,7 @@ class TftDashboard {
   CardCache cards_[kServersPerPage];
   std::map<String, GaugeValues> lastGauges_;
   TextField headerRight_;
+  TextField headerTime_;
   TextField footerLeft_;
   TextField footerPage_;
   TextField emptyUrl_;
