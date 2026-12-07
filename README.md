@@ -82,7 +82,7 @@ If you connect the optional TFT panel, wire it as described in
 | Page              | Purpose                                                              |
 | ----------------- | -------------------------------------------------------------------- |
 | `/`               | Live metrics: ping, status, CPU, load, memory (with bar), disk usage |
-| `/servers`        | Add / edit / delete servers, pause polling, change intervals          |
+| `/servers`        | Add / edit / delete servers, pause polling, change intervals and timezone |
 | `/api/metrics`    | JSON snapshot used by the dashboard                                  |
 | `/api/poll`       | `POST` to request an immediate SSH and ping cycle                    |
 
@@ -128,8 +128,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   running. It is reset to empty when that poll session finishes; ping cycles do
   not affect it.
 - Header: current local time (`HH:MM:SS`) next to the IP address. The ESP32
-  internal RTC is synchronised from NTP every hour; the default timezone is
-  GMT+3 and stays at a fixed offset (no daylight saving).
+  internal RTC is synchronised from NTP every hour; the timezone is editable on
+  the web **Servers → Settings** page and is applied to the clock immediately.
 - With more than four servers the view rotates to the next page every 7 s;
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
@@ -181,9 +181,9 @@ Pressing **A+B** together (within about 100 ms) on the dashboard or detail
 screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
 **Reboot** and **Factory reset**. **Close** returns to the dashboard, **Info**
 opens a system information screen (free RAM, free flash, PSRAM, chip
-temperature, uptime, SSID, MAC and IP address; B returns to the menu), and
-**Reboot** restarts the board. Settings and Factory reset are not implemented
-yet.
+temperature, uptime, SSID, MAC, IP address and build date; B returns to the
+menu), and **Reboot** restarts the board. Settings and Factory reset are not
+implemented yet.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in
 `src/config/input_config.h`): the reliable GPIO 1 button performs the C actions,
@@ -275,9 +275,10 @@ flags in `platformio.ini`; change both to match your board. Avoid GPIO 2, 8 and 
   `VPSPANEL_BUTTON_ACTIVE_LOW`), the B/C role swap (`VPSPANEL_SWAP_B_C`) and
   the Selection-mode timeout.
 - `src/config/time_config.h` — world clock defaults:
-  - `VPSPANEL_TZ` — POSIX timezone string, default `"UTC-3"` (GMT+3; POSIX
-    inverts the sign). Change it for another fixed-offset zone, or use a full
-    POSIX rule (e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) for daylight saving.
+  - `VPSPANEL_TZ` — default POSIX timezone string, `"UTC-3"` (GMT+3; POSIX
+    inverts the sign). It can be changed at runtime from the web **Servers →
+    Settings** page and is persisted in NVS. Use a full POSIX rule (e.g.
+    `"CET-1CEST,M3.5.0,M10.5.0/3"`) for daylight saving.
   - `VPSPANEL_NTP_SERVER1` / `VPSPANEL_NTP_SERVER2` — NTP servers, default
     `pool.ntp.org` and `time.google.com`.
   - `VPSPANEL_NTP_SYNC_INTERVAL_MS` — resync period, default one hour.
@@ -351,10 +352,11 @@ src/
 │   ├── input_config.h               button pins, active level, selection timeout
 │   ├── led_config.h                 built-in status LED pin / polarity
 │   ├── time_config.h                default timezone, NTP servers, sync interval
+│   ├── build_info.h                 compile-time build date/time stamp
 │   ├── wifi_credentials.example.h   template (committed)
 │   └── wifi_credentials.h           real credentials (git-ignored)
 ├── domain/                      business logic, no Arduino UI/HTTP/storage code
-│   ├── AppSettings.h            SSH/ping intervals, SSH timeout
+│   ├── AppSettings.h            SSH/ping intervals, SSH timeout, timezone
 │   ├── ServerConfig.h           one monitored host (plain data)
 │   ├── ServerMetrics.h          one SSH measurement (plain data)
 │   ├── PingResult.h             one ICMP reachability measurement (plain data)
@@ -470,8 +472,9 @@ Free heap: 245000 bytes
 
 - `kPollTaskStack` / `kPingTaskStack` in `src/main.cpp` — increase the SSH stack
   if SSH crashes with stack overflow (LibSSH's own exec example uses 51 KB).
-- SSH poll interval 5–3600 s, ping interval 5–3600 s, SSH timeout 2–60 s
-  (editable on the web page). The two intervals are independent.
+- SSH poll interval 5–3600 s, ping interval 5–3600 s, SSH timeout 2–60 s and
+  the POSIX timezone (editable on the web page). The two intervals are
+  independent.
 - The ping probe uses one ICMP echo with a 1 s reply timeout
   (`src/infra/PingProvider.cpp`).
 - The remote command is a single line in

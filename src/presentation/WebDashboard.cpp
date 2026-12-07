@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "domain/HealthStatus.h"
+#include "domain/WorldTime.h"
 #include "presentation/WebAssets.h"
 
 namespace {
@@ -221,7 +222,7 @@ void WebDashboard::handleServersPage() {
   }
   content += F("</div></form>");
 
-  content += F("<h2>Polling</h2>");
+  content += F("<h2>Settings</h2>");
   content += F("<form class=\"card form\" method=\"post\" action=\"/settings\">");
   content += textField("SSH poll interval (seconds)", "sshSec", String(settings.sshIntervalSec), "",
                        "number", "min=\"5\" max=\"3600\" required");
@@ -229,9 +230,11 @@ void WebDashboard::handleServersPage() {
                        "number", "min=\"5\" max=\"3600\" required");
   content += textField("SSH timeout (seconds)", "timeoutSec", String(settings.sshTimeoutSec), "",
                        "number", "min=\"2\" max=\"60\" required");
+  content += textField("Timezone (POSIX TZ)", "tz", settings.timezone, "UTC-3", "text",
+                       "maxlength=\"64\" required");
   content += F("<div class=\"form-actions\"><button type=\"submit\">Save settings</button>"
                "<span class=\"muted\">The two intervals are independent and apply from the "
-               "next cycle.</span></div></form>");
+               "next cycle. POSIX inverts the UTC offset: UTC-3 means GMT+3.</span></div></form>");
 
   server_.send(200, "text/html; charset=utf-8",
                renderPage(F("Servers"), F("servers"), content));
@@ -303,6 +306,8 @@ void WebDashboard::handleSaveSettings() {
   const long sshSec = server_.arg("sshSec").toInt();
   const long pingSec = server_.arg("pingSec").toInt();
   const long timeoutSec = server_.arg("timeoutSec").toInt();
+  String timezone = server_.arg("tz");
+  timezone.trim();
 
   String error;
   if (sshSec < AppSettings::kMinSshIntervalSec || sshSec > AppSettings::kMaxSshIntervalSec) {
@@ -313,14 +318,22 @@ void WebDashboard::handleSaveSettings() {
   } else if (timeoutSec < AppSettings::kMinSshTimeoutSec ||
              timeoutSec > AppSettings::kMaxSshTimeoutSec) {
     error = "SSH timeout must be between 2 and 60 seconds";
+  } else if (timezone.length() == 0) {
+    error = "Timezone is required";
+  } else if (timezone.length() > AppSettings::kMaxTimezoneLen) {
+    error = "Timezone must be at most 64 characters";
   } else {
     AppSettings settings;
     settings.sshIntervalSec = static_cast<uint16_t>(sshSec);
     settings.pingIntervalSec = static_cast<uint16_t>(pingSec);
     settings.sshTimeoutSec = static_cast<uint16_t>(timeoutSec);
+    settings.timezone = timezone;
     if (!registry_.updateSettings(settings)) {
       error = "Could not save the settings (flash write failed)";
     } else {
+      // Apply immediately so the display clock switches zone without a reboot.
+      const AppSettings saved = registry_.settings();
+      WorldTime::setTimezone(saved.timezone.c_str());
       monitor_.requestPoll();
       monitor_.requestPing();
     }
@@ -339,6 +352,7 @@ void WebDashboard::handleApiMetrics() {
   doc["sshIntervalSec"] = settings.sshIntervalSec;
   doc["pingIntervalSec"] = settings.pingIntervalSec;
   doc["sshTimeoutSec"] = settings.sshTimeoutSec;
+  doc["timezone"] = settings.timezone;
   doc["polling"] = monitor_.isPolling();
   doc["pinging"] = monitor_.isPinging();
   doc["lastCycleAgeMs"] = lastCycleAt == 0 ? -1 : static_cast<int32_t>(now - lastCycleAt);

@@ -56,7 +56,7 @@ class TftDashboard {
  private:
 #if VPSPANEL_HAS_DISPLAY
   static constexpr size_t kServersPerPage = 4;
-  static constexpr size_t kSystemInfoRows = 8;
+  static constexpr size_t kSystemInfoRows = 9;
 
   enum class View : uint8_t {
     Splash,

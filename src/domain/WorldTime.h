@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ctime>
+#include <stdlib.h>
 #include <stdint.h>
 
 // Wall-clock helpers built on the ESP32 internal RTC. NTP keeps it accurate;
@@ -9,6 +10,15 @@
 namespace WorldTime {
 
 constexpr uint32_t kValidSinceEpoch = 1609459200;  // 2021-01-01T00:00:00Z
+
+// Applies a POSIX TZ string ("UTC-3", "CET-1CEST,M3.5.0,M10.5.0/3", ...) to the
+// C library. localtime_r() then renders timestamps in that zone; the RTC itself
+// always stays in UTC.
+inline void setTimezone(const char* tz) {
+  if (tz == nullptr || tz[0] == '\0') return;
+  setenv("TZ", tz, 1);
+  tzset();
+}
 
 inline bool isValid(uint32_t epochSec) {
   return epochSec >= kValidSinceEpoch;

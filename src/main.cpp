@@ -16,6 +16,7 @@
 #include "config/time_config.h"
 #include "domain/MonitorService.h"
 #include "domain/ServerRegistry.h"
+#include "domain/WorldTime.h"
 #include "infra/NvsServerStore.h"
 #include "infra/NvsWifiCredentialStore.h"
 #include "infra/PingProvider.h"
@@ -98,14 +99,15 @@ void startMdns() {
 // keeps the time between syncs; every successful NTP update also corrects any
 // drift, so losing Wi-Fi for a while does not stop the clock.
 void startTimeSync() {
-  configTzTime(VPSPANEL_TZ, VPSPANEL_NTP_SERVER1, VPSPANEL_NTP_SERVER2);
+  const String timezone = registry.settings().timezone;
+  configTzTime(timezone.c_str(), VPSPANEL_NTP_SERVER1, VPSPANEL_NTP_SERVER2);
   // Apply the hourly interval to the SNTP client that configTzTime just
   // started; without the restart the new value waits for the current interval.
   sntp_set_sync_interval(kVpspanelNtpSyncIntervalMs);
   sntp_restart();
   Serial.printf("Time: NTP sync started (every %lu min, TZ %s)\n",
                 static_cast<unsigned long>(kVpspanelNtpSyncIntervalMs / 60000UL),
-                VPSPANEL_TZ);
+                timezone.c_str());
 }
 
 // Starts a fresh association attempt.
@@ -351,6 +353,9 @@ void setup() {
 #endif
 
   registry.begin();
+  // Apply the persisted timezone before the clock is first rendered. NTP only
+  // stores UTC; the TZ string controls how localtime_r() displays it.
+  WorldTime::setTimezone(registry.settings().timezone.c_str());
   monitor.begin();
   monitor.setListener(&consoleView);
 

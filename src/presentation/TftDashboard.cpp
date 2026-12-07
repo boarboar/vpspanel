@@ -10,6 +10,7 @@
 
 #include <WiFi.h>
 
+#include "config/build_info.h"
 #include "config/input_config.h"
 #include "domain/HealthStatus.h"
 #include "domain/WorldTime.h"
@@ -187,18 +188,18 @@ static_assert(kMenuFirstY + (kMenuItemCount - 1) * (kMenuRowH + kMenuGap) + kMen
               "system menu items must fit on screen");
 
 // System info screen: a label/value row per metric, with the back hint in the
-// footer. Eight rows fit between the header and the footer; the tighter row
-// step keeps the extra uptime row on screen without moving to two columns.
+// footer. Nine rows fit between the header and the footer; the tighter row
+// step keeps them on screen without moving to two columns.
 constexpr int kInfoHeaderH = 28;
 constexpr int kInfoRowX = 10;
 constexpr int kInfoRowW = kScreenW - 20;
 constexpr int kInfoFirstY = 30;
-constexpr int kInfoRowH = 20;
-constexpr int kInfoRowStep = 23;
-constexpr int kInfoLabelW = 120;
+constexpr int kInfoRowH = 18;
+constexpr int kInfoRowStep = 21;
+constexpr int kInfoLabelW = 96;
 constexpr int kInfoFooterY = 220;
 
-static_assert(kInfoFirstY + (8 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
+static_assert(kInfoFirstY + (9 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
               "system info rows must fit above the footer");
 
 int cardY(size_t slot) {
@@ -354,6 +355,14 @@ String formatClockTime(uint32_t epochSec) {
 }
 
 String formatClockTime() { return formatClockTime(WorldTime::now()); }
+
+// __DATE__ is "Mmm dd yyyy" with the day space-padded ("Dec  7 2026"). Collapse
+// the padding so the value fits comfortably next to its label.
+String formatBuildDate() {
+  String date = VPSPANEL_BUILD_DATE;
+  date.replace("  ", " ");
+  return date;
+}
 
 // Word-wrap a log message into font-1 lines. Newlines are flattened first
 // because each poll entry is rendered as a single block of text.
@@ -1295,8 +1304,8 @@ void TftDashboard::closeSystemInfo() {
 
 void TftDashboard::drawSystemInfoFrame() {
   static const char* const kLabels[kSystemInfoRows] = {
-      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp",
-      "Uptime",   "SSID",       "WiFi MAC",   "IP address"};
+      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp", "Uptime",
+      "SSID",     "WiFi MAC",   "IP address", "Build date"};
 
   tft_.fillScreen(kPanel);
   tft_.fillRect(0, 0, kScreenW, kInfoHeaderH, kBg);
@@ -1332,6 +1341,7 @@ void TftDashboard::renderSystemInfo() {
   values[5] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "not connected";
   values[6] = WiFi.macAddress();
   values[7] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "-";
+  values[8] = formatBuildDate();
 
   for (size_t i = 0; i < kSystemInfoRows; ++i) {
     const int y = kInfoFirstY + static_cast<int>(i) * kInfoRowStep;

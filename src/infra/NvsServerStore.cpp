@@ -41,6 +41,9 @@ bool NvsServerStore::load(AppSettings& settings, std::vector<ServerConfig>& serv
   if (!settingsObj["sshTimeoutSec"].isNull()) {
     settings.sshTimeoutSec = settingsObj["sshTimeoutSec"].as<uint16_t>();
   }
+  if (!settingsObj["tz"].isNull()) {
+    settings.timezone = settingsObj["tz"].as<String>();
+  }
 
   servers.clear();
   for (JsonObject obj : doc["servers"].as<JsonArray>()) {
@@ -67,6 +70,7 @@ bool NvsServerStore::save(const AppSettings& settings,
   settingsObj["sshSec"] = settings.sshIntervalSec;
   settingsObj["pingSec"] = settings.pingIntervalSec;
   settingsObj["sshTimeoutSec"] = settings.sshTimeoutSec;
+  settingsObj["tz"] = settings.timezone;
 
   JsonArray array = doc["servers"].to<JsonArray>();
   for (const auto& server : servers) {

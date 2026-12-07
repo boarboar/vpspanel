@@ -49,8 +49,9 @@ void ConsoleView::printConfiguration(const std::vector<ServerConfig>& servers,
   Serial.printf("Storage: %s\n",
                 loadedFromStore ? "configuration loaded from flash (NVS)"
                                 : "no saved configuration, using defaults + empty server list");
-  Serial.printf("Settings: SSH poll every %u s, ping every %u s, SSH timeout %u s\n",
-                settings.sshIntervalSec, settings.pingIntervalSec, settings.sshTimeoutSec);
+  Serial.printf("Settings: SSH poll every %u s, ping every %u s, SSH timeout %u s, TZ %s\n",
+                settings.sshIntervalSec, settings.pingIntervalSec, settings.sshTimeoutSec,
+                settings.timezone.c_str());
   Serial.printf("Servers: %u configured (max %u)\n",
                 static_cast<unsigned>(servers.size()),
                 static_cast<unsigned>(ServerRegistry::kMaxServers));
