@@ -27,9 +27,11 @@
 //   DC               GPIO 3
 //   MOSI             GPIO 6
 //   SCK              GPIO 4
-//   MISO             GPIO 5
+//   MISO             not connected (display is used write-only)
 //   LED              see VPSPANEL_TFT_BL below
 //
+// TFT_eSPI still expects a MISO pin even for a write-only panel. GPIO 5 is
+// reserved here for the library but is not wired to the module.
 #define VPSPANEL_TFT_MISO 5
 #define VPSPANEL_TFT_MOSI 6
 #define VPSPANEL_TFT_SCLK 4

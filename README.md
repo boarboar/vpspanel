@@ -75,7 +75,8 @@ the web page. The old sketch's host (`192.168.1.100`) is not hard-coded any
 more.
 
 If you connect the optional TFT panel, wire it as described in
-[TFT display](#tft-display-tjctm24024-spi--ili9341) before powering up.
+[TFT display](#tft-display-tjctm24024-spi--ili9341) and the
+[wiring diagram](doc/wiring.svg) before powering up.
 
 ## Web UI
 
@@ -241,6 +242,11 @@ Consequently `T_CS` and `T_IRQ` do not have to be wired.
 
 ### Wiring
 
+![VPS Monitor wiring diagram](doc/wiring.svg)
+
+The diagram also shows the recommended 100 µF capacitor between 5V and GND and
+the 10 kΩ pull-ups from each button GPIO to 3V3.
+
 | TJCTM24024-SPI | ESP32-C3 | Note                                   |
 | -------------- | -------- | -------------------------------------- |
 | VCC            | 3V3      |                                        |
@@ -250,11 +256,11 @@ Consequently `T_CS` and `T_IRQ` do not have to be wired.
 | DC             | GPIO 3   |                                        |
 | MOSI           | GPIO 6   |                                        |
 | SCK            | GPIO 4   |                                        |
-| MISO           | GPIO 5   |                                        |
 | LED            | 3V3      | see backlight note below               |
 
-The touch pins of the module (`T_CLK`, `T_CS`, `T_DIN`, `T_DO`, `T_IRQ`) are
-left unconnected — see the note above.
+The display is used write-only, so **MISO (GPIO 5) is not connected**. The touch
+pins of the module (`T_CLK`, `T_CS`, `T_DIN`, `T_DO`, `T_IRQ`) are also left
+unconnected — see the note above.
 
 These are the defaults in `src/config/display_config.h`, mirrored by the `-DTFT_*`
 flags in `platformio.ini`; change both to match your board. Avoid GPIO 2, 8 and 9
