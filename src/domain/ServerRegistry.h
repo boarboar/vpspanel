@@ -37,6 +37,11 @@ class ServerRegistry {
 
   bool updateSettings(const AppSettings& settings);
 
+  // Replaces the complete configuration and persists it in one write. Used by
+  // the web restore feature so a failed flash write cannot leave half of the
+  // old and half of the new configuration behind.
+  bool replaceConfig(const AppSettings& settings, std::vector<ServerConfig> servers);
+
  private:
   struct Guard {
     explicit Guard(SemaphoreHandle_t mutex) : mutex_(mutex) {

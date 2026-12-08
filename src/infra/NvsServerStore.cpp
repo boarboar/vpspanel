@@ -5,6 +5,8 @@
 
 #include <memory>
 
+#include "domain/ConfigJson.h"
+
 bool NvsServerStore::load(AppSettings& settings, std::vector<ServerConfig>& servers) {
   Preferences prefs;
   if (!prefs.begin(kNamespace, true)) return false;
@@ -63,30 +65,7 @@ bool NvsServerStore::load(AppSettings& settings, std::vector<ServerConfig>& serv
 
 bool NvsServerStore::save(const AppSettings& settings,
                           const std::vector<ServerConfig>& servers) {
-  JsonDocument doc;
-  doc["version"] = kSchemaVersion;
-
-  JsonObject settingsObj = doc["settings"].to<JsonObject>();
-  settingsObj["sshSec"] = settings.sshIntervalSec;
-  settingsObj["pingSec"] = settings.pingIntervalSec;
-  settingsObj["sshTimeoutSec"] = settings.sshTimeoutSec;
-  settingsObj["tz"] = settings.timezone;
-
-  JsonArray array = doc["servers"].to<JsonArray>();
-  for (const auto& server : servers) {
-    JsonObject obj = array.add<JsonObject>();
-    obj["id"] = server.id;
-    obj["name"] = server.name;
-    obj["host"] = server.host;
-    obj["port"] = server.port;
-    obj["user"] = server.user;
-    obj["password"] = server.password;
-    obj["enabled"] = server.enabled;
-  }
-
-  String payload;
-  payload.reserve(192 + servers.size() * 160);
-  serializeJson(doc, payload);
+  const String payload = ConfigJson::serialize(settings, servers);
 
   Preferences prefs;
   if (!prefs.begin(kNamespace, false)) return false;

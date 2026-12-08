@@ -21,6 +21,9 @@ independent schedule.
   stacked card layout, so the whole page fits a phone without horizontal
   clipping.
 - Server list and polling settings are managed at `http://<device-ip>/servers`.
+- Download a JSON **configuration backup** and restore it from the web UI. The
+  backup includes the server list with SSH passwords and all polling/timezone
+  settings, but not Wi-Fi credentials. Restore asks for confirmation first.
 - All configuration is stored in the ESP32 **NVS flash partition**; it survives
   reboots and firmware updates.
 - Wi-Fi credentials default to `src/config/wifi_credentials.h` (which is
@@ -83,7 +86,9 @@ If you connect the optional TFT panel, wire it as described in
 | Page              | Purpose                                                              |
 | ----------------- | -------------------------------------------------------------------- |
 | `/`               | Live metrics: ping, status, CPU, load, memory (with bar), disk usage |
-| `/servers`        | Add / edit / delete servers, pause polling, change intervals and timezone |
+| `/servers`        | Servers, polling settings, timezone, backup and restore              |
+| `/config/backup`  | `GET` download a full configuration backup                           |
+| `/config/restore` | `POST` replace the configuration from a backup file                  |
 | `/api/metrics`    | JSON snapshot used by the dashboard                                  |
 | `/api/poll`       | `POST` to request an immediate SSH and ping cycle                    |
 
@@ -98,6 +103,23 @@ label but turn it yellow and then orange; the third failure changes it to
 `Error` / `Unreachable`. If every attempt so far has failed, the status is shown
 as `n/a` until the third failure. The failure count and the last error are shown
 under the affected chip.
+
+### Configuration backup and restore
+
+The **Servers → Settings** section has **Download backup** and **Restore from
+file** buttons. A backup is a JSON file containing every server entry —
+including its SSH password — plus the SSH/ping intervals, SSH timeout and
+timezone. Wi-Fi credentials are stored in a separate NVS entry and are not
+included, so restoring a backup never changes the network connection.
+
+Restoring replaces the whole server list and settings in one flash write.
+Before anything is applied, the web UI shows a warning modal with **No** and
+**Yes, restore** choices. The previous configuration is overwritten; keep a
+backup if you may need it later. Treat the backup file as a secret because the
+SSH passwords are stored in clear text.
+
+The same operations are available as `GET /config/backup` and
+`POST /config/restore` (JSON body).
 
 ## TFT display (TJCTM24024-SPI / ILI9341)
 
@@ -363,6 +385,7 @@ src/
 │   └── wifi_credentials.h           real credentials (git-ignored)
 ├── domain/                      business logic, no Arduino UI/HTTP/storage code
 │   ├── AppSettings.h            SSH/ping intervals, SSH timeout, timezone
+│   ├── ConfigJson.{h,cpp}       JSON schema shared by NVS and web backup/restore
 │   ├── ServerConfig.h           one monitored host (plain data)
 │   ├── ServerMetrics.h          one SSH measurement (plain data)
 │   ├── PingResult.h             one ICMP reachability measurement (plain data)

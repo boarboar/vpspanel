@@ -63,6 +63,22 @@ input:focus,select:focus{outline:2px solid rgba(77,163,255,.35);border-color:var
   background:rgba(77,163,255,.12);border:1px solid rgba(77,163,255,.35)}
 .empty{padding:22px;text-align:center;color:var(--muted)}
 .polling{color:var(--warn)}
+button.secondary{background:transparent;color:var(--text);border:1px solid var(--line);
+  font-weight:500}
+button.confirm{background:var(--err);color:#1a0b0b}
+.card.backup{padding:16px}
+.card.backup h3{margin:0 0 8px;font-size:15px}
+.card.backup p{margin:0 0 12px}
+.modal-backdrop{position:fixed;inset:0;z-index:30;display:flex;align-items:center;
+  justify-content:center;padding:20px;background:rgba(3,7,14,.72)}
+.modal-backdrop[hidden]{display:none}
+.modal{width:100%;max-width:520px;background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.5)}
+.modal h3{margin:0 0 10px;font-size:18px}
+.modal p{margin:0 0 10px}
+.modal .err-text{max-width:none}
+.modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;
+  flex-wrap:wrap}
 @media(max-width:900px){
   body{font-size:14px}
   header{padding:12px 14px;gap:12px}
@@ -88,6 +104,138 @@ input:focus,select:focus{outline:2px solid rgba(77,163,255,.35);border-color:var
   .hide-sm{display:none}
 }
 )CSS";
+
+inline const char kBackupRestoreHtml[] PROGMEM = R"HTML(
+<div class="card backup">
+  <h3>Configuration backup</h3>
+  <p class="muted">Download all servers (including SSH passwords) and settings
+    as a JSON file. Wi-Fi credentials are not included. The backup contains
+    secrets, so store it securely.</p>
+  <div class="actions">
+    <form method="get" action="/config/backup">
+      <button type="submit">Download backup</button>
+    </form>
+    <button class="secondary" type="button" id="restoreBtn">Restore from file</button>
+    <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+    <span id="restoreStatus" class="muted"></span>
+  </div>
+</div>
+<div id="restoreModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
+    <h3 id="restoreTitle">Restore configuration?</h3>
+    <p>This replaces the current server list and settings with the selected
+      backup. Existing servers, settings and stored SSH passwords will be
+      overwritten. This cannot be undone.</p>
+    <p class="muted">Wi-Fi credentials will not change.</p>
+    <p id="restoreFileName" class="mono muted"></p>
+    <p id="restoreError" class="err-text" hidden></p>
+    <div class="modal-actions">
+      <button class="secondary" type="button" id="restoreNo">No</button>
+      <button class="confirm" type="button" id="restoreYes">Yes, restore</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var restoreBtn = document.getElementById('restoreBtn');
+  var fileInput = document.getElementById('restoreFile');
+  var modal = document.getElementById('restoreModal');
+  var fileName = document.getElementById('restoreFileName');
+  var errorText = document.getElementById('restoreError');
+  var status = document.getElementById('restoreStatus');
+  var yesBtn = document.getElementById('restoreYes');
+  var noBtn = document.getElementById('restoreNo');
+  var selectedFile = null;
+
+  function setStatus(text, className) {
+    status.textContent = text;
+    status.className = className || 'muted';
+  }
+
+  function setError(text) {
+    errorText.hidden = !text;
+    errorText.textContent = text || '';
+  }
+
+  function closeModal() {
+    modal.hidden = true;
+    document.body.style.overflow = '';
+    selectedFile = null;
+    fileInput.value = '';
+    setError('');
+    setStatus('');
+    yesBtn.disabled = false;
+    noBtn.disabled = false;
+  }
+
+  restoreBtn.addEventListener('click', function () {
+    fileInput.value = '';
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', function () {
+    selectedFile = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+    if (!selectedFile) return;
+    setError('');
+    setStatus('');
+    fileName.textContent = selectedFile.name + ' (' +
+      Math.max(1, Math.round(selectedFile.size / 1024)) + ' KB)';
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    yesBtn.focus();
+  });
+
+  noBtn.addEventListener('click', closeModal);
+  modal.addEventListener('click', function (event) {
+    if (event.target === modal) closeModal();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !modal.hidden) closeModal();
+  });
+
+  yesBtn.addEventListener('click', function () {
+    if (!selectedFile) {
+      closeModal();
+      return;
+    }
+    var file = selectedFile;
+    setError('');
+    yesBtn.disabled = true;
+    noBtn.disabled = true;
+    setStatus('Restoring\u2026');
+
+    var reader = new FileReader();
+    reader.onerror = function () {
+      setError('Could not read the selected file.');
+      setStatus('Restore failed', 'err-text');
+      yesBtn.disabled = false;
+      noBtn.disabled = false;
+    };
+    reader.onload = function () {
+      fetch('/config/restore', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: reader.result
+      }).then(function (response) {
+        return response.json().then(function (data) {
+          if (!response.ok || !data.ok) {
+            throw new Error(data.error || 'Restore failed');
+          }
+          window.location.href = '/servers?msg=' +
+            encodeURIComponent(data.message || 'Configuration restored');
+        });
+      }).catch(function (error) {
+        setError(error.message || 'Restore failed');
+        setStatus('Restore failed', 'err-text');
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+      });
+    };
+    reader.readAsText(file);
+  });
+})();
+</script>
+)HTML";
 
 inline const char kDashboardHtml[] PROGMEM = R"HTML(
 <div class="toolbar">

@@ -131,6 +131,40 @@ bool ServerRegistry::updateSettings(const AppSettings& settings) {
   return true;
 }
 
+bool ServerRegistry::replaceConfig(const AppSettings& settings,
+                                   std::vector<ServerConfig> servers) {
+  std::vector<ServerConfig> sanitized;
+  sanitized.reserve(servers.size() > kMaxServers ? kMaxServers : servers.size());
+
+  for (auto& server : servers) {
+    sanitize(server);
+    if (server.host.length() == 0) continue;
+    if (server.id.length() == 0) server.id = generateId();
+
+    auto idExists = [&server](const ServerConfig& other) { return other.id == server.id; };
+    while (std::any_of(sanitized.begin(), sanitized.end(), idExists)) {
+      server.id = generateId();
+    }
+
+    sanitized.push_back(server);
+    if (sanitized.size() >= kMaxServers) break;
+  }
+
+  Guard guard(mutex_);
+  const AppSettings backupSettings = settings_;
+  const std::vector<ServerConfig> backupServers = servers_;
+
+  settings_ = settings.sanitized();
+  servers_ = sanitized;
+
+  if (!persistLocked()) {
+    settings_ = backupSettings;
+    servers_ = backupServers;
+    return false;
+  }
+  return true;
+}
+
 bool ServerRegistry::persistLocked() {
   return store_.save(settings_, servers_);
 }

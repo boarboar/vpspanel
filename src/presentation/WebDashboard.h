@@ -26,12 +26,15 @@ class WebDashboard {
   void handleSaveServer();
   void handleDeleteServer();
   void handleSaveSettings();
+  void handleConfigBackup();
+  void handleConfigRestore();
   void handleApiMetrics();
   void handleApiPoll();
   void handleNotFound();
 
   String renderPage(const String& title, const String& activeNav, const String& content) const;
   void redirectTo(const String& location);
+  void sendJsonResult(int status, bool ok, const String& message);
 
   WebServer server_;
   ServerRegistry& registry_;

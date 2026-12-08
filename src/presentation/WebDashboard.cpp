@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstring>
 
+#include "domain/ConfigJson.h"
 #include "domain/HealthStatus.h"
 #include "domain/WorldTime.h"
 #include "presentation/WebAssets.h"
@@ -95,6 +96,8 @@ void WebDashboard::begin() {
   server_.on("/servers/save", HTTP_POST, [this]() { handleSaveServer(); });
   server_.on("/servers/delete", HTTP_POST, [this]() { handleDeleteServer(); });
   server_.on("/settings", HTTP_POST, [this]() { handleSaveSettings(); });
+  server_.on("/config/backup", HTTP_GET, [this]() { handleConfigBackup(); });
+  server_.on("/config/restore", HTTP_POST, [this]() { handleConfigRestore(); });
   server_.on("/api/metrics", HTTP_GET, [this]() { handleApiMetrics(); });
   server_.on("/api/poll", HTTP_POST, [this]() { handleApiPoll(); });
   server_.on("/favicon.ico", HTTP_GET, [this]() { server_.send(204, "text/plain", ""); });
@@ -151,7 +154,7 @@ void WebDashboard::handleServersPage() {
   const AppSettings settings = registry_.settings();
 
   String content;
-  content.reserve(4600);
+  content.reserve(12000);
 
   const String message = server_.arg("msg");
   if (message.length() > 0) {
@@ -235,6 +238,7 @@ void WebDashboard::handleServersPage() {
   content += F("<div class=\"form-actions\"><button type=\"submit\">Save settings</button>"
                "<span class=\"muted\">The two intervals are independent and apply from the "
                "next cycle. POSIX inverts the UTC offset: UTC-3 means GMT+3.</span></div></form>");
+  content += kBackupRestoreHtml;
 
   server_.send(200, "text/html; charset=utf-8",
                renderPage(F("Servers"), F("servers"), content));
@@ -340,6 +344,61 @@ void WebDashboard::handleSaveSettings() {
   }
 
   redirectTo(String("/servers?msg=") + urlEncode(error.length() > 0 ? error : "Settings saved"));
+}
+
+void WebDashboard::handleConfigBackup() {
+  const String payload = ConfigJson::serialize(registry_.settings(), registry_.servers());
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.sendHeader("Content-Disposition", "attachment; filename=\"vpspanel-config.json\"");
+  server_.send(200, "application/json; charset=utf-8", payload);
+}
+
+void WebDashboard::handleConfigRestore() {
+  const String payload = server_.arg("plain");
+  if (payload.length() == 0) {
+    sendJsonResult(400, false, "No configuration data received");
+    return;
+  }
+  if (payload.length() > ConfigJson::kMaxPayloadBytes) {
+    sendJsonResult(413, false, "The backup file is too large");
+    return;
+  }
+
+  AppSettings settings;
+  std::vector<ServerConfig> servers;
+  String error;
+  if (!ConfigJson::parse(payload, settings, servers, error)) {
+    sendJsonResult(400, false, error);
+    return;
+  }
+
+  if (!registry_.replaceConfig(settings, servers)) {
+    sendJsonResult(500, false, "Could not save the configuration (flash write failed)");
+    return;
+  }
+
+  const AppSettings saved = registry_.settings();
+  WorldTime::setTimezone(saved.timezone.c_str());
+  monitor_.requestPoll();
+  monitor_.requestPing();
+  sendJsonResult(200, true, "Configuration restored");
+}
+
+void WebDashboard::sendJsonResult(int status, bool ok, const String& message) {
+  JsonDocument doc;
+  doc["ok"] = ok;
+  if (ok) {
+    doc["message"] = message;
+  } else {
+    doc["error"] = message;
+  }
+
+  String payload;
+  payload.reserve(message.length() + 48);
+  serializeJson(doc, payload);
+
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.send(status, "application/json; charset=utf-8", payload);
 }
 
 void WebDashboard::handleApiMetrics() {
