@@ -40,8 +40,8 @@ independent schedule.
 - Three buttons (**A/B/C**) on the TFT build: select a card, open its detail
   screen, return to the dashboard, and enter Wi-Fi credentials with an on-screen
   keyboard from the boot splash.
-- **A+B** opens a system menu with Close, Info, Settings, Reboot and Factory
-  reset. A/C move the selection and B activates it.
+- **A+B** opens a system menu with Close, Info, Settings, Poll now, Reboot and
+  Factory reset. A/C move the selection and B activates it.
 
 ## Setup
 
@@ -202,10 +202,11 @@ strapping pin that must stay high during boot when its button is released.
 
 Pressing **A+B** together (within about 100 ms) on the dashboard or detail
 screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
-**Reboot** and **Factory reset**. **Close** returns to the dashboard, **Info**
-opens a system information screen (free RAM, free flash, PSRAM, chip
-temperature, uptime, SSID, MAC, IP address and build date; B returns to the
-menu), and **Reboot** restarts the board. Settings and Factory reset are not
+**Poll now**, **Reboot** and **Factory reset**. **Close** returns to the
+dashboard, **Info** opens a system information screen (free RAM, free flash,
+PSRAM, chip temperature, uptime, SSID, MAC, IP address and build date; B returns
+to the menu), **Poll now** closes the menu and starts an SSH poll immediately,
+and **Reboot** restarts the board. Settings and Factory reset are not
 implemented yet.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in

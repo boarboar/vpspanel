@@ -169,23 +169,26 @@ constexpr int kMenuHeaderH = 28;
 constexpr int kMenuX = 10;
 constexpr int kMenuW = kScreenW - 20;
 constexpr int kMenuFirstY = 38;
-constexpr int kMenuRowH = 28;
-constexpr int kMenuGap = 6;
+// Six rows must fit above the footer hint, so the row and gap are tighter than
+// the old five-item layout.
+constexpr int kMenuRowH = 24;
+constexpr int kMenuGap = 4;
 constexpr int kMenuFooterY = 218;
 
 constexpr uint8_t kMenuClose = 0;
 constexpr uint8_t kMenuInfo = 1;
 constexpr uint8_t kMenuSettings = 2;
-constexpr uint8_t kMenuReboot = 3;
-constexpr uint8_t kMenuFactoryReset = 4;
-constexpr uint8_t kMenuItemCount = 5;
+constexpr uint8_t kMenuPollNow = 3;
+constexpr uint8_t kMenuReboot = 4;
+constexpr uint8_t kMenuFactoryReset = 5;
+constexpr uint8_t kMenuItemCount = 6;
 
 const char* const kMenuLabels[kMenuItemCount] = {
-    "Close", "Info", "Settings", "Reboot", "Factory reset"};
+    "Close", "Info", "Settings", "Poll now", "Reboot", "Factory reset"};
 
 static_assert(kMenuFirstY + (kMenuItemCount - 1) * (kMenuRowH + kMenuGap) + kMenuRowH <=
-                  kScreenH,
-              "system menu items must fit on screen");
+                  kMenuFooterY - 10,
+              "system menu items must fit above the footer");
 
 // System info screen: a label/value row per metric, with the back hint in the
 // footer. Nine rows fit between the header and the footer; the tighter row
@@ -1274,6 +1277,11 @@ void TftDashboard::activateSystemMenu() {
       break;
     case kMenuInfo:
       openSystemInfo();
+      break;
+    case kMenuPollNow:
+      Serial.println(F("Menu: poll now"));
+      monitor_.requestPoll();
+      closeSystemMenu(millis());
       break;
     case kMenuReboot:
       Serial.println(F("Menu: rebooting"));

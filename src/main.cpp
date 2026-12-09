@@ -43,6 +43,10 @@ constexpr uint32_t kWifiConnectTimeoutMs = 20000;
 // How often the background reconnection logic retries after a failed
 // association or after the link goes down.
 constexpr uint32_t kWifiRetryIntervalMs = 60000;
+// Give a freshly established link a moment to settle (DHCP/DNS, radio
+// calibration) before the first SSH poll. Polling immediately after the
+// association made the first server fail.
+constexpr uint32_t kPollStartDelayMs = 1000;
 
 // Composition root: concrete implementations are chosen here and wired into
 // the domain services.
@@ -66,6 +70,9 @@ TaskHandle_t pollTaskHandle = nullptr;
 TaskHandle_t pingTaskHandle = nullptr;
 uint32_t lastWifiAttemptMs = 0;
 uint32_t wifiRetryCount = 0;
+// millis() before which the poll task must not start a cycle. 0 means "no
+// pending delay"; the poll task clears it once the deadline has passed.
+uint32_t pollNotBeforeMs = 0;
 bool wifiWasConnected = false;
 bool mdnsStarted = false;
 bool webDashboardStarted = false;
@@ -213,6 +220,7 @@ void connectWifiDuringBoot() {
     statusLed.update();
     consoleView.printWifiConnected(WiFi.localIP().toString());
     wifiWasConnected = true;
+    pollNotBeforeMs = millis() + kPollStartDelayMs;
     startMdns();
     startTimeSync();
   } else {
@@ -237,6 +245,7 @@ void maintainWifi() {
       startTimeSync();
       wifiWasConnected = true;
       wifiRetryCount = 0;
+      pollNotBeforeMs = millis() + kPollStartDelayMs;
       monitor.requestPoll();
       monitor.requestPing();
     }
@@ -277,10 +286,18 @@ void pollTask(void*) {
   libssh_begin();
 
   for (;;) {
+    // The link was just established: wait for it to settle before touching
+    // SSH. The deadline is one-shot, so it is cleared once it has passed.
+    if (pollNotBeforeMs != 0 &&
+        static_cast<int32_t>(millis() - pollNotBeforeMs) >= 0) {
+      pollNotBeforeMs = 0;
+    }
+
     // Do not start a new poll while the user is in the Wi-Fi setup screen: the
     // SSH connection would compete with the display for the radio/CPU.
     if (!tftDashboard.isSetupOpen()) {
-      if (WiFi.status() == WL_CONNECTED && monitor.pollDue()) {
+      if (WiFi.status() == WL_CONNECTED && pollNotBeforeMs == 0 &&
+          monitor.pollDue()) {
         monitor.pollAll();
       }
     }
