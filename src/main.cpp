@@ -188,10 +188,36 @@ void maintainSetupNetwork() {
   }
 }
 
+// Clears everything the user configured, then reboots. The empty Wi-Fi marker
+// makes the next boot open the setup dialog instead of falling back to the
+// compile-time credentials.
+void performFactoryReset() {
+  Serial.println(F("Factory reset: clearing configuration and Wi-Fi credentials"));
+
+  const bool settingsCleared = serverStore.clear();
+  const bool wifiCleared = wifiCredentials.clear();
+
+  Serial.printf("Factory reset: settings %s, Wi-Fi %s\n",
+                settingsCleared ? "cleared" : "clear failed",
+                wifiCleared ? "cleared" : "clear failed");
+  Serial.flush();
+  ESP.restart();
+}
+
 void connectWifiDuringBoot() {
-  consoleView.printWifiConnecting(wifiSsid.c_str());
-  statusLed.setWifiConnecting(true);
-  beginWifiStation();
+  if (wifiSsid.isEmpty()) {
+    Serial.println(F("Wi-Fi: no credentials configured, opening setup"));
+    tftDashboard.openSetupForBoot();
+#if !VPSPANEL_HAS_DISPLAY
+    // Without a display there is no way to enter credentials, so do not wait
+    // for the association timeout; the background retry will keep trying.
+    return;
+#endif
+  } else {
+    consoleView.printWifiConnecting(wifiSsid.c_str());
+    statusLed.setWifiConnecting(true);
+    beginWifiStation();
+  }
 
   const uint32_t started = millis();
   uint32_t lastDotMs = started;
@@ -199,7 +225,7 @@ void connectWifiDuringBoot() {
     maintainSetupNetwork();
 
     const bool setupOpen = tftDashboard.isSetupOpen();
-    statusLed.setWifiConnecting(!setupOpen);
+    statusLed.setWifiConnecting(!setupOpen && !wifiSsid.isEmpty());
     statusLed.update();
 
 #if VPSPANEL_HAS_DISPLAY
@@ -208,7 +234,7 @@ void connectWifiDuringBoot() {
     tftDashboard.update();
 #endif
 
-    if (!setupOpen && (millis() - lastDotMs) >= 250) {
+    if (!setupOpen && !wifiSsid.isEmpty() && (millis() - lastDotMs) >= 250) {
       lastDotMs = millis();
       Serial.print('.');
     }
@@ -357,7 +383,11 @@ void setup() {
   consoleView.printBanner();
 
   if (wifiCredentials.load(wifiSsid, wifiPassword)) {
-    Serial.println(F("Wi-Fi: using credentials saved in flash"));
+    if (wifiSsid.isEmpty()) {
+      Serial.println(F("Wi-Fi: stored credentials are empty"));
+    } else {
+      Serial.println(F("Wi-Fi: using credentials saved in flash"));
+    }
   }
 
   statusLed.begin();
@@ -368,6 +398,7 @@ void setup() {
   tftDashboard.begin(wifiSsid, wifiPassword);
   Serial.println(F("Display: splash screen shown"));
 #endif
+  tftDashboard.setFactoryResetHandler(performFactoryReset);
 
   registry.begin();
   // Apply the persisted timezone before the clock is first rendered. NTP only

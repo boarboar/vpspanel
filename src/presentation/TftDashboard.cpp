@@ -190,6 +190,31 @@ static_assert(kMenuFirstY + (kMenuItemCount - 1) * (kMenuRowH + kMenuGap) + kMen
                   kMenuFooterY - 10,
               "system menu items must fit above the footer");
 
+// Factory-reset confirmation: a modal box drawn over the system menu.
+constexpr int kResetDialogX = 16;
+constexpr int kResetDialogY = 42;
+constexpr int kResetDialogW = kScreenW - 32;
+constexpr int kResetDialogH = 156;
+constexpr int kResetDialogPad = 14;
+constexpr int kResetTitleY = kResetDialogY + 12;
+constexpr int kResetWarningY = kResetDialogY + 42;
+constexpr int kResetWarningStep = 18;
+constexpr int kResetButtonY = kResetDialogY + kResetDialogH - 40;
+constexpr int kResetButtonH = 28;
+constexpr int kResetButtonGap = 10;
+constexpr int kResetButtonW =
+    (kResetDialogW - 2 * kResetDialogPad - kResetButtonGap) / 2;
+
+constexpr uint8_t kResetCancel = 0;
+constexpr uint8_t kResetConfirm = 1;
+constexpr uint8_t kResetButtonCount = 2;
+const char* const kResetButtonLabels[kResetButtonCount] = {"Cancel", "Reset"};
+
+static_assert(kResetWarningY + 2 * kResetWarningStep + 16 <= kResetButtonY,
+              "factory-reset warning must fit above the buttons");
+static_assert(kResetButtonY + kResetButtonH <= kResetDialogY + kResetDialogH,
+              "factory-reset buttons must fit inside the dialog");
+
 // System info screen: a label/value row per metric, with the back hint in the
 // footer. Nine rows fit between the header and the footer; the tighter row
 // step keeps them on screen without moving to two columns.
@@ -587,6 +612,12 @@ void TftDashboard::finishBoot() {
   bootFinished_ = true;
 }
 
+void TftDashboard::openSetupForBoot() {
+  if (view_ == View::Setup) return;
+  openSetup();
+  Serial.println(F("WiFi setup: opened at boot"));
+}
+
 void TftDashboard::update() {
   if (!initialized_) return;
 
@@ -605,6 +636,26 @@ void TftDashboard::update() {
   // selection changes.
   if (view_ == View::Setup) {
     setupDialog_.update();
+    return;
+  }
+
+  // The factory-reset confirmation is a modal box over the system menu. Only
+  // the two buttons are repainted when the selection moves.
+  if (view_ == View::FactoryResetConfirm) {
+    if (!factoryResetDrawn_) {
+      if (!menuDrawn_) {
+        drawSystemMenu();
+        menuDrawn_ = true;
+        menuDrawnSelection_ = menuSelection_;
+      }
+      drawFactoryResetConfirm();
+      factoryResetDrawn_ = true;
+      factoryResetDrawnSelection_ = factoryResetSelection_;
+    } else if (factoryResetSelection_ != factoryResetDrawnSelection_) {
+      drawFactoryResetButton(factoryResetDrawnSelection_, false);
+      drawFactoryResetButton(factoryResetSelection_, true);
+      factoryResetDrawnSelection_ = factoryResetSelection_;
+    }
     return;
   }
 
@@ -1151,6 +1202,13 @@ void TftDashboard::handleButtons(uint32_t now) {
     return;
   }
 
+  if (view_ == View::FactoryResetConfirm) {
+    if (pressed & ButtonInput::kButtonA) moveFactoryResetConfirm(-1);
+    if (pressed & ButtonInput::kButtonB) moveFactoryResetConfirm(1);
+    if (pressed & ButtonInput::kButtonC) activateFactoryResetConfirm();
+    return;
+  }
+
   if (view_ == View::SystemMenu) {
     // Physical A/C move, physical B activates (the same role mapping as the
     // dashboard and the Wi-Fi setup keyboard).
@@ -1288,10 +1346,55 @@ void TftDashboard::activateSystemMenu() {
       Serial.flush();
       ESP.restart();
       break;
+    case kMenuFactoryReset:
+      openFactoryResetConfirm();
+      break;
     default:
-      // Settings and Factory reset are placeholders for now.
+      // Settings is a placeholder for now.
       break;
   }
+}
+
+void TftDashboard::openFactoryResetConfirm() {
+  view_ = View::FactoryResetConfirm;
+  factoryResetSelection_ = kResetCancel;
+  factoryResetDrawnSelection_ = kResetCancel;
+  factoryResetDrawn_ = false;
+  Serial.println(F("Menu: factory reset confirmation opened"));
+}
+
+void TftDashboard::closeFactoryResetConfirm() {
+  view_ = View::SystemMenu;
+  factoryResetDrawn_ = false;
+  // Force the menu to repaint, since the dialog overwrote part of it.
+  menuDrawn_ = false;
+  Serial.println(F("Menu: factory reset cancelled"));
+}
+
+void TftDashboard::moveFactoryResetConfirm(int delta) {
+  int next = static_cast<int>(factoryResetSelection_) + delta;
+  if (next < 0) next = kResetButtonCount - 1;
+  if (next >= kResetButtonCount) next = 0;
+  factoryResetSelection_ = static_cast<uint8_t>(next);
+}
+
+void TftDashboard::activateFactoryResetConfirm() {
+  if (factoryResetSelection_ == kResetCancel) {
+    closeFactoryResetConfirm();
+    return;
+  }
+
+  Serial.println(F("Menu: factory reset confirmed"));
+  if (factoryResetHandler_ != nullptr) {
+    factoryResetHandler_();
+    return;
+  }
+
+  // No handler installed (for example a build without the firmware wiring):
+  // fail safe by rebooting without touching the configuration.
+  Serial.println(F("Menu: factory reset handler missing, rebooting"));
+  Serial.flush();
+  ESP.restart();
 }
 
 void TftDashboard::openSystemInfo() {
@@ -1862,6 +1965,51 @@ void TftDashboard::scrollLog(int delta) {
   renderLog();
 }
 
+void TftDashboard::drawFactoryResetConfirm() {
+  // A small offset shadow lifts the dialog off the menu underneath.
+  tft_.fillRoundRect(kResetDialogX + 4, kResetDialogY + 4, kResetDialogW,
+                     kResetDialogH, 10, kBg);
+  tft_.fillRoundRect(kResetDialogX, kResetDialogY, kResetDialogW, kResetDialogH,
+                     10, kPanel2);
+  tft_.drawRoundRect(kResetDialogX, kResetDialogY, kResetDialogW, kResetDialogH,
+                     10, kErr);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kErr, kPanel2);
+  tft_.drawString("FACTORY RESET", kResetDialogX + kResetDialogPad,
+                  kResetTitleY, 2);
+
+  tft_.setTextColor(kText, kPanel2);
+  const int textX = kResetDialogX + kResetDialogPad;
+  tft_.drawString("Server list will be cleared,", textX, kResetWarningY, 2);
+  tft_.drawString("WiFi connection settings", textX,
+                  kResetWarningY + kResetWarningStep, 2);
+  tft_.drawString("will be reset", textX,
+                  kResetWarningY + 2 * kResetWarningStep, 2);
+
+  for (uint8_t i = 0; i < kResetButtonCount; ++i) {
+    drawFactoryResetButton(i, i == factoryResetSelection_);
+  }
+}
+
+void TftDashboard::drawFactoryResetButton(uint8_t index, bool selected) {
+  const int x = kResetDialogX + kResetDialogPad +
+                static_cast<int>(index) * (kResetButtonW + kResetButtonGap);
+  const uint16_t background = selected ? kPanel : kBg;
+  const uint16_t border = selected ? kSelected : kLine;
+  const uint16_t labelColor =
+      selected ? kSelected : (index == kResetConfirm ? kErr : kText);
+
+  tft_.fillRoundRect(x, kResetButtonY, kResetButtonW, kResetButtonH, 6,
+                     background);
+  tft_.drawRoundRect(x, kResetButtonY, kResetButtonW, kResetButtonH, 6, border);
+
+  tft_.setTextDatum(MC_DATUM);
+  tft_.setTextColor(labelColor, background);
+  tft_.drawString(kResetButtonLabels[index], x + kResetButtonW / 2,
+                  kResetButtonY + kResetButtonH / 2, 2);
+}
+
 void TftDashboard::drawSystemMenu() {
   tft_.fillScreen(kPanel);
   tft_.fillRect(0, 0, kScreenW, kMenuHeaderH, kBg);
@@ -1909,6 +2057,8 @@ void TftDashboard::begin(const String& wifiSsid, const String& wifiPassword) {
 void TftDashboard::update() {}
 
 void TftDashboard::finishBoot() {}
+
+void TftDashboard::openSetupForBoot() {}
 
 #endif
 

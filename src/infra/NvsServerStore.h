@@ -9,6 +9,10 @@ class NvsServerStore : public ServerStore {
   bool load(AppSettings& settings, std::vector<ServerConfig>& servers) override;
   bool save(const AppSettings& settings, const std::vector<ServerConfig>& servers) override;
 
+  // Erases the persisted configuration (settings and server list). Used by the
+  // factory reset action; the caller reboots afterwards.
+  bool clear();
+
  private:
   static constexpr const char* kNamespace = "vpspanel";
   static constexpr const char* kKey = "config";

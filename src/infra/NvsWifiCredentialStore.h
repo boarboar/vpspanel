@@ -12,8 +12,14 @@ class NvsWifiCredentialStore {
 
   bool save(const String& ssid, const String& password);
 
+  // Removes the stored network name and password but keeps a marker so the next
+  // boot knows the credentials were deliberately cleared (rather than never
+  // configured) and opens the setup dialog instead of the compile-time fallback.
+  bool clear();
+
  private:
   static constexpr const char* kNamespace = "wifi";
   static constexpr const char* kSsidKey = "ssid";
   static constexpr const char* kPasswordKey = "pass";
+  static constexpr const char* kConfiguredKey = "configured";
 };

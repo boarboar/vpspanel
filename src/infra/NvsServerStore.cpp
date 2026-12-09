@@ -77,3 +77,12 @@ bool NvsServerStore::save(const AppSettings& settings,
 
   return written == payload.length();
 }
+
+bool NvsServerStore::clear() {
+  Preferences prefs;
+  if (!prefs.begin(kNamespace, false)) return false;
+
+  const bool cleared = prefs.clear();
+  prefs.end();
+  return cleared;
+}

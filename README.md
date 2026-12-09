@@ -61,7 +61,9 @@ independent schedule.
 
    These are the fallback credentials. On a TFT build you can also press **A**
    on the boot splash and enter the credentials on screen; they are then saved
-   in NVS and used instead of the header values.
+   in NVS and used instead of the header values. If the saved credentials are
+   empty (for example after **Factory reset**), the setup dialog opens
+   automatically on boot.
 
 3. Build and upload:
 
@@ -206,8 +208,11 @@ screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
 dashboard, **Info** opens a system information screen (free RAM, free flash,
 PSRAM, chip temperature, uptime, SSID, MAC, IP address and build date; B returns
 to the menu), **Poll now** closes the menu and starts an SSH poll immediately,
-and **Reboot** restarts the board. Settings and Factory reset are not
-implemented yet.
+and **Reboot** restarts the board. **Factory reset** opens a confirmation
+dialog (Cancel is selected by default). Confirming clears the server list and
+all polling settings, empties the stored Wi-Fi credentials and reboots the
+board. On the next boot, if no Wi-Fi credentials are configured, the Wi-Fi
+setup dialog opens automatically. Settings is not implemented yet.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in
 `src/config/input_config.h`): the reliable GPIO 1 button performs the C actions,

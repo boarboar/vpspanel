@@ -53,6 +53,17 @@ class TftDashboard {
   // the user cancelled and nothing new was submitted.
   bool takeWifiCredentials(String& ssid, String& password);
 
+  // Opens the Wi-Fi setup dialog without a button press. Used at boot when no
+  // credentials are configured.
+  void openSetupForBoot();
+
+  // Called after the user confirms the factory-reset dialog. The firmware is
+  // responsible for clearing the stores and rebooting.
+  using FactoryResetHandler = void (*)();
+  void setFactoryResetHandler(FactoryResetHandler handler) {
+    factoryResetHandler_ = handler;
+  }
+
  private:
 #if VPSPANEL_HAS_DISPLAY
   static constexpr size_t kServersPerPage = 4;
@@ -66,6 +77,7 @@ class TftDashboard {
     Log,
     SystemMenu,
     SystemInfo,
+    FactoryResetConfirm,
   };
 
   // Which set of widgets occupies the lower half of a card. When it changes,
@@ -200,6 +212,15 @@ class TftDashboard {
   void drawSystemInfoFrame();
   void renderSystemInfo();
 
+  // Factory-reset confirmation dialog. Cancel is selected by default; Reset
+  // invokes factoryResetHandler_.
+  void openFactoryResetConfirm();
+  void closeFactoryResetConfirm();
+  void moveFactoryResetConfirm(int delta);
+  void activateFactoryResetConfirm();
+  void drawFactoryResetConfirm();
+  void drawFactoryResetButton(uint8_t index, bool selected);
+
   TFT_eSPI tft_;
   ButtonInput buttons_;
   View view_ = View::Splash;
@@ -247,12 +268,18 @@ class TftDashboard {
   bool infoFrameDrawn_ = false;
   uint32_t lastInfoRefreshMs_ = 0;
   TextField infoValues_[kSystemInfoRows];
+
+  // Factory-reset dialog: 0 = Cancel (default), 1 = Reset.
+  uint8_t factoryResetSelection_ = 0;
+  uint8_t factoryResetDrawnSelection_ = 0;
+  bool factoryResetDrawn_ = false;
 #endif
 
   MonitorService& monitor_;
   ServerRegistry& registry_;
 
   WifiSetupDialog setupDialog_;
+  FactoryResetHandler factoryResetHandler_ = nullptr;
 
   bool initialized_ = false;
   bool hasRendered_ = false;
