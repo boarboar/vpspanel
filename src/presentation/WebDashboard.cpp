@@ -1,6 +1,7 @@
 #include "presentation/WebDashboard.h"
 
 #include <ArduinoJson.h>
+#include <Update.h>
 
 #include <cctype>
 #include <cstring>
@@ -99,6 +100,8 @@ void WebDashboard::begin() {
   server_.on("/settings", HTTP_POST, [this]() { handleSaveSettings(); });
   server_.on("/config/backup", HTTP_GET, [this]() { handleConfigBackup(); });
   server_.on("/config/restore", HTTP_POST, [this]() { handleConfigRestore(); });
+  server_.on("/firmware/update", HTTP_POST, [this]() { handleFirmwareUpdate(); },
+             [this]() { handleFirmwareUpload(); });
   server_.on("/api/metrics", HTTP_GET, [this]() { handleApiMetrics(); });
   server_.on("/api/poll", HTTP_POST, [this]() { handleApiPoll(); });
   server_.on("/favicon.ico", HTTP_GET, [this]() { server_.send(204, "text/plain", ""); });
@@ -234,7 +237,7 @@ void WebDashboard::handleSettingsPage() {
   const AppSettings settings = registry_.settings();
 
   String content;
-  content.reserve(5000);
+  content.reserve(9000);
 
   const String message = server_.arg("msg");
   if (message.length() > 0) {
@@ -259,6 +262,9 @@ void WebDashboard::handleSettingsPage() {
 
   content += F("<h2>Backup &amp; restore</h2>");
   content += kBackupRestoreHtml;
+
+  content += F("<h2>Firmware update</h2>");
+  content += kFirmwareUpdateHtml;
 
   server_.send(200, "text/html; charset=utf-8",
                renderPage(F("Settings"), F("settings"), content));
@@ -402,6 +408,57 @@ void WebDashboard::handleConfigRestore() {
   monitor_.requestPoll();
   monitor_.requestPing();
   sendJsonResult(200, true, "Configuration restored");
+}
+
+void WebDashboard::handleFirmwareUpload() {
+  HTTPUpload& upload = server_.upload();
+
+  switch (upload.status) {
+    case UPLOAD_FILE_START:
+      firmwareUploadStarted_ = true;
+      Serial.printf("OTA: receiving %s (%u bytes)\n", upload.filename.c_str(),
+                    static_cast<unsigned>(upload.totalSize));
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        Update.printError(Serial);
+      }
+      break;
+    case UPLOAD_FILE_WRITE:
+      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        Update.printError(Serial);
+      }
+      break;
+    case UPLOAD_FILE_END:
+      if (Update.end(true)) {
+        Serial.printf("OTA: update complete, %u bytes written\n",
+                      static_cast<unsigned>(upload.totalSize));
+      } else {
+        Update.printError(Serial);
+      }
+      break;
+    case UPLOAD_FILE_ABORTED:
+      Update.abort();
+      Serial.println(F("OTA: upload aborted"));
+      break;
+    default:
+      break;
+  }
+}
+
+void WebDashboard::handleFirmwareUpdate() {
+  if (!firmwareUploadStarted_) {
+    sendJsonResult(400, false, "No firmware file received");
+    return;
+  }
+  firmwareUploadStarted_ = false;
+
+  if (Update.hasError()) {
+    sendJsonResult(500, false,
+                   String("Firmware update failed: ") + Update.errorString());
+    return;
+  }
+
+  rebootPending_ = true;
+  sendJsonResult(200, true, "Firmware updated. Rebooting...");
 }
 
 void WebDashboard::sendJsonResult(int status, bool ok, const String& message) {

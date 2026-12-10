@@ -450,6 +450,21 @@ void loop() {
   const bool setupOpen = tftDashboard.isSetupOpen();
   if (!setupOpen) {
     webDashboard.handle();
+
+    // A firmware upload only starts a reboot once the complete image has been
+    // written. Keep serving for a moment so the HTTP response reaches the
+    // browser before the connection is torn down by the restart.
+    if (webDashboard.rebootPending()) {
+      Serial.println(F("OTA: firmware installed, rebooting"));
+      Serial.flush();
+      const uint32_t started = millis();
+      while ((millis() - started) < 1500) {
+        webDashboard.handle();
+        delay(10);
+      }
+      ESP.restart();
+    }
+
     maintainWifi();
   }
 

@@ -26,6 +26,9 @@ independent schedule.
 - Download a JSON **configuration backup** and restore it from the web UI. The
   backup includes the server list with SSH passwords and all polling/timezone
   settings, but not Wi-Fi credentials. Restore asks for confirmation first.
+- **Firmware update** from the web Settings page: select a compiled `.bin` image,
+  upload it with a progress indicator, and the device writes it to the inactive
+  OTA slot and restarts automatically.
 - All configuration is stored in the ESP32 **NVS flash partition**; it survives
   reboots and firmware updates.
 - Wi-Fi credentials default to `src/config/wifi_credentials.h` (which is
@@ -91,9 +94,10 @@ If you connect the optional TFT panel, wire it as described in
 | ----------------- | -------------------------------------------------------------------- |
 | `/`               | Live server cards: status, ping, CPU/load, memory, disk, uptime, TCP |
 | `/servers`        | Add, edit, pause or delete servers                                   |
-| `/settings`       | Polling preferences, timezone, backup and restore                    |
+| `/settings`       | Polling preferences, timezone, backup/restore, firmware update       |
 | `/config/backup`  | `GET` download a full configuration backup                           |
 | `/config/restore` | `POST` replace the configuration from a backup file                  |
+| `/firmware/update`| `POST` multipart firmware upload used by the Settings page           |
 | `/api/metrics`    | JSON snapshot used by the dashboard                                  |
 | `/api/poll`       | `POST` to request an immediate SSH and ping cycle                    |
 
@@ -125,6 +129,31 @@ SSH passwords are stored in clear text.
 
 The same operations are available as `GET /config/backup` and
 `POST /config/restore` (JSON body).
+
+### Firmware update (OTA)
+
+The **Settings → Firmware update** section uploads a compiled application image
+(`.bin`) to the inactive OTA partition. Press **Firmware update**, choose the
+image, and leave the device powered until the progress bar completes and the
+device restarts. The browser reconnect check reloads the Settings page once the
+new firmware is back online. The image is the normal build artifact:
+
+```text
+.pio/build/esp32-c3-devkitm-1/firmware.bin
+```
+
+The OTA layout is defined in [`partitions.csv`](partitions.csv): two 1.9 MiB
+application slots plus the retained NVS configuration and coredump partitions.
+There is no SPIFFS/LittleFS partition because the web assets are compiled into
+the firmware.
+
+> **First OTA-enabled flash:** a device that still runs the previous
+> `huge_app.csv` layout has no second OTA slot. Flash this build **once over
+> USB** (`pio run -t upload`) to install the new partition table. After that,
+> subsequent updates can be installed entirely from the web Settings page.
+
+The firmware endpoint has no authentication, like the rest of the web UI. Only
+expose the device on a trusted network.
 
 ## TFT display (TJCTM24024-SPI / ILI9341)
 
@@ -383,6 +412,7 @@ and also from the blocking Wi-Fi connect loop in `setup()`.
 ## Architecture
 
 ```
+partitions.csv                   4 MB flash layout: two OTA application slots
 src/
 ├── main.cpp                     composition root: wiring, Wi-Fi, tasks
 ├── config/

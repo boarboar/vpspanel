@@ -98,8 +98,12 @@ button.secondary{background:transparent;color:var(--text);border:1px solid var(-
   font-weight:500}
 button.confirm{background:var(--err);color:#1a0b0b}
 .card.backup{padding:16px}
+.card.firmware{padding:16px}
 .card.backup h3{margin:0 0 8px;font-size:15px}
 .card.backup p{margin:0 0 12px}
+.card.firmware p{margin:0 0 12px}
+.card.firmware .bar{margin-top:14px}
+.card.firmware .bar[hidden]{display:none}
 .modal-backdrop{position:fixed;inset:0;z-index:30;display:flex;align-items:center;
   justify-content:center;padding:20px;background:rgba(3,7,14,.72)}
 .modal-backdrop[hidden]{display:none}
@@ -280,6 +284,128 @@ inline const char kBackupRestoreHtml[] PROGMEM = R"HTML(
       });
     };
     reader.readAsText(file);
+  });
+})();
+</script>
+)HTML";
+
+inline const char kFirmwareUpdateHtml[] PROGMEM = R"HTML(
+<div class="card firmware">
+  <p class="muted">Select a compiled firmware image (<span class="mono">.bin</span>)
+    and upload it to this device. Keep the power connected while the update is
+    running. The device restarts automatically when the image has been installed.</p>
+  <div class="actions">
+    <button type="button" id="firmwareBtn">Firmware update</button>
+    <input id="firmwareFile" type="file" accept=".bin,application/octet-stream" hidden>
+    <span id="firmwareStatus" class="muted"></span>
+  </div>
+  <div class="bar" id="firmwareBar" hidden><i id="firmwareBarFill"></i></div>
+</div>
+<script>
+(function () {
+  var btn = document.getElementById('firmwareBtn');
+  var fileInput = document.getElementById('firmwareFile');
+  var status = document.getElementById('firmwareStatus');
+  var bar = document.getElementById('firmwareBar');
+  var fill = document.getElementById('firmwareBarFill');
+
+  function setStatus(text, className) {
+    status.textContent = text;
+    status.className = className || 'muted';
+  }
+
+  function setProgress(percent) {
+    if (percent < 0) {
+      bar.hidden = true;
+      fill.style.width = '0%';
+      return;
+    }
+    var safe = Math.max(0, Math.min(100, percent));
+    bar.hidden = false;
+    fill.style.width = safe + '%';
+  }
+
+  function waitForDevice() {
+    var attempts = 0;
+
+    function retry() {
+      attempts++;
+      if (attempts >= 45) {
+        btn.disabled = false;
+        setProgress(-1);
+        setStatus('The device did not come back yet. Refresh this page when it is online.',
+                  'err-text');
+        return;
+      }
+      setTimeout(check, 2000);
+    }
+
+    function check() {
+      fetch('/favicon.ico', {cache: 'no-store'}).then(function (response) {
+        if (response.ok || response.status === 204) {
+          window.location.href = '/settings?msg=' +
+            encodeURIComponent('Firmware updated successfully');
+          return;
+        }
+        retry();
+      }).catch(retry);
+    }
+
+    setTimeout(check, 2500);
+  }
+
+  function startUpload(file) {
+    if (!/\.bin$/i.test(file.name)) {
+      setStatus('Choose a .bin firmware image.', 'err-text');
+      return;
+    }
+
+    btn.disabled = true;
+    setStatus('Uploading ' + file.name + '\u2026');
+    setProgress(0);
+
+    var form = new FormData();
+    form.append('firmware', file, file.name);
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/firmware/update');
+    xhr.upload.onprogress = function (event) {
+      if (!event.lengthComputable) return;
+      var percent = Math.round(event.loaded / event.total * 100);
+      setProgress(percent);
+      setStatus('Uploading\u2026 ' + percent + '%');
+    };
+    xhr.onload = function () {
+      var data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (error) {}
+      if (xhr.status === 200 && data && data.ok) {
+        setProgress(100);
+        setStatus('Firmware installed. Waiting for the device to restart\u2026');
+        waitForDevice();
+        return;
+      }
+      btn.disabled = false;
+      setProgress(-1);
+      setStatus(data && data.error ? data.error
+                                   : 'Update failed (HTTP ' + xhr.status + ').',
+                'err-text');
+    };
+    xhr.onerror = function () {
+      btn.disabled = false;
+      setProgress(-1);
+      setStatus('Upload failed. Check the connection and try again.', 'err-text');
+    };
+    xhr.send(form);
+  }
+
+  btn.addEventListener('click', function () {
+    fileInput.value = '';
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', function () {
+    var file = fileInput.files && fileInput.files[0];
+    if (file) startUpload(file);
   });
 })();
 </script>
