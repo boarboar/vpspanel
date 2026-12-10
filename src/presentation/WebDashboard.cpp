@@ -95,6 +95,7 @@ void WebDashboard::begin() {
   server_.on("/servers/edit", HTTP_GET, [this]() { handleServersPage(); });
   server_.on("/servers/save", HTTP_POST, [this]() { handleSaveServer(); });
   server_.on("/servers/delete", HTTP_POST, [this]() { handleDeleteServer(); });
+  server_.on("/settings", HTTP_GET, [this]() { handleSettingsPage(); });
   server_.on("/settings", HTTP_POST, [this]() { handleSaveSettings(); });
   server_.on("/config/backup", HTTP_GET, [this]() { handleConfigBackup(); });
   server_.on("/config/restore", HTTP_POST, [this]() { handleConfigRestore(); });
@@ -128,11 +129,12 @@ String WebDashboard::renderPage(const String& title, const String& activeNav,
   html += F("</title><style>");
   html += kCss;
   html += F("</style></head><body><header><div class=\"brand\">VPS<span>Monitor</span></div><nav>");
-  if (activeNav == "dashboard") {
-    html += F("<a class=\"active\" href=\"/\">Dashboard</a><a href=\"/servers\">Servers</a>");
-  } else {
-    html += F("<a href=\"/\">Dashboard</a><a class=\"active\" href=\"/servers\">Servers</a>");
-  }
+  html += activeNav == "dashboard" ? F("<a class=\"active\" href=\"/\">Dashboard</a>")
+                                   : F("<a href=\"/\">Dashboard</a>");
+  html += activeNav == "servers" ? F("<a class=\"active\" href=\"/servers\">Servers</a>")
+                                 : F("<a href=\"/servers\">Servers</a>");
+  html += activeNav == "settings" ? F("<a class=\"active\" href=\"/settings\">Settings</a>")
+                                  : F("<a href=\"/settings\">Settings</a>");
   html += F("</nav></header><main>");
   html += content;
   html += F("</main></body></html>");
@@ -151,7 +153,6 @@ void WebDashboard::handleDashboard() {
 
 void WebDashboard::handleServersPage() {
   const std::vector<ServerConfig> servers = registry_.servers();
-  const AppSettings settings = registry_.settings();
 
   String content;
   content.reserve(12000);
@@ -225,7 +226,24 @@ void WebDashboard::handleServersPage() {
   }
   content += F("</div></form>");
 
-  content += F("<h2>Settings</h2>");
+  server_.send(200, "text/html; charset=utf-8",
+               renderPage(F("Servers"), F("servers"), content));
+}
+
+void WebDashboard::handleSettingsPage() {
+  const AppSettings settings = registry_.settings();
+
+  String content;
+  content.reserve(5000);
+
+  const String message = server_.arg("msg");
+  if (message.length() > 0) {
+    content += F("<div class=\"msg\">");
+    content += htmlEscape(message);
+    content += F("</div>");
+  }
+
+  content += F("<h2>Preferences</h2>");
   content += F("<form class=\"card form\" method=\"post\" action=\"/settings\">");
   content += textField("SSH poll interval (seconds)", "sshSec", String(settings.sshIntervalSec), "",
                        "number", "min=\"5\" max=\"3600\" required");
@@ -235,13 +253,15 @@ void WebDashboard::handleServersPage() {
                        "number", "min=\"2\" max=\"60\" required");
   content += textField("Timezone (POSIX TZ)", "tz", settings.timezone, "UTC-3", "text",
                        "maxlength=\"64\" required");
-  content += F("<div class=\"form-actions\"><button type=\"submit\">Save settings</button>"
+  content += F("<div class=\"form-actions\"><button type=\"submit\">Save preferences</button>"
                "<span class=\"muted\">The two intervals are independent and apply from the "
                "next cycle. POSIX inverts the UTC offset: UTC-3 means GMT+3.</span></div></form>");
+
+  content += F("<h2>Backup &amp; restore</h2>");
   content += kBackupRestoreHtml;
 
   server_.send(200, "text/html; charset=utf-8",
-               renderPage(F("Servers"), F("servers"), content));
+               renderPage(F("Settings"), F("settings"), content));
 }
 
 void WebDashboard::handleSaveServer() {
@@ -343,7 +363,7 @@ void WebDashboard::handleSaveSettings() {
     }
   }
 
-  redirectTo(String("/servers?msg=") + urlEncode(error.length() > 0 ? error : "Settings saved"));
+  redirectTo(String("/settings?msg=") + urlEncode(error.length() > 0 ? error : "Settings saved"));
 }
 
 void WebDashboard::handleConfigBackup() {
@@ -437,10 +457,14 @@ void WebDashboard::handleApiMetrics() {
     obj["availability"] = metrics.availabilityPercent();
     obj["load"] = metrics.load1;
     obj["cpu"] = metrics.cpuPercent;
+    obj["cpuCores"] = metrics.cpuCores;
+    obj["cpuModel"] = metrics.cpuModel;
     obj["memUsed"] = metrics.memUsedMb;
     obj["memTotal"] = metrics.memTotalMb;
     obj["diskUsed"] = metrics.diskUsedMb;
     obj["diskTotal"] = metrics.diskTotalMb;
+    obj["uptimeSec"] = metrics.uptimeSec;
+    obj["tcpSessions"] = metrics.tcpSessions;
     obj["ageMs"] = metrics.valid ? static_cast<int32_t>(now - metrics.polledAtMs) : -1;
     obj["durationMs"] = metrics.durationMs;
     obj["pingValid"] = ping.valid;

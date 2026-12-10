@@ -44,6 +44,37 @@ tr:last-child td{border-bottom:none}
 .bar{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:6px;min-width:90px}
 .bar>i{display:block;height:100%;background:var(--accent)}
 .bar.hot>i{background:var(--err)}
+
+/* Dashboard server cards. The grid keeps two or three cards side by side on a
+   desktop and falls back to one full-width card on a phone. Inside a card the
+   six values form a compact 3 x 2 grid, so the whole server fits on one screen
+   without the wide table layout. */
+.server-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(360px,1fr))}
+.srv{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.srv-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
+.srv-id{flex:1;min-width:0}
+.srv-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;
+  font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srv-host{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
+  color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badges{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.srv .err-text{max-width:none}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.metric{background:var(--panel2);border:1px solid var(--line);border-radius:9px;
+  padding:7px 8px;min-width:0}
+.metric .k{font-size:9px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--muted)}
+.metric .v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;
+  font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric .s{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.metric .bar{height:4px;min-width:0;margin-top:5px}
+.srv-foot{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;
+  font-size:11px;color:var(--muted);min-width:0}
+.srv-foot .cpu-info{flex:1;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.srv-foot .meta{white-space:nowrap}
 .toolbar{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
 button{background:var(--accent);color:#08111f;border:0;border-radius:8px;
   padding:8px 14px;font-weight:600;cursor:pointer}
@@ -84,6 +115,11 @@ button.confirm{background:var(--err);color:#1a0b0b}
   header{padding:12px 14px;gap:12px}
   main{padding:14px}
 
+  /* Three navigation items no longer fit next to the brand on a phone. Put
+     them on their own row and share the available width evenly. */
+  nav{width:100%;margin-left:0;gap:4px;justify-content:space-between}
+  nav a{flex:1;text-align:center;padding:6px 8px}
+
   /* Turn data tables into stacked cards: a wide table would otherwise be
      clipped by the card's rounded border on a phone. */
   table,tbody,tr,td{display:block;width:100%}
@@ -102,12 +138,24 @@ button.confirm{background:var(--err);color:#1a0b0b}
   .form-actions{flex-wrap:wrap}
   .toolbar{gap:10px}
   .hide-sm{display:none}
+
+  .server-grid{grid-template-columns:1fr;gap:10px}
+  .srv{padding:11px;gap:8px}
+  .metrics{gap:6px}
+  .metric{padding:6px 7px}
+  .metric .v{font-size:13px}
+  .srv-foot{font-size:10px}
+}
+
+@media(max-width:420px){
+  .srv-head{flex-wrap:wrap}
+  .badges{justify-content:flex-start}
+  .metric .s{font-size:9px}
 }
 )CSS";
 
 inline const char kBackupRestoreHtml[] PROGMEM = R"HTML(
 <div class="card backup">
-  <h3>Configuration backup</h3>
   <p class="muted">Download all servers (including SSH passwords) and settings
     as a JSON file. Wi-Fi credentials are not included. The backup contains
     secrets, so store it securely.</p>
@@ -221,7 +269,7 @@ inline const char kBackupRestoreHtml[] PROGMEM = R"HTML(
           if (!response.ok || !data.ok) {
             throw new Error(data.error || 'Restore failed');
           }
-          window.location.href = '/servers?msg=' +
+          window.location.href = '/settings?msg=' +
             encodeURIComponent(data.message || 'Configuration restored');
         });
       }).catch(function (error) {
@@ -242,20 +290,14 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
   <button id="poll">Poll now</button>
   <span id="status" class="muted">Loading&hellip;</span>
 </div>
-<div class="card">
-  <table>
-    <thead><tr>
-      <th>Server</th><th>Status</th><th>Ping</th><th>CPU</th><th>Load 1m</th><th>Memory</th>
-      <th>Disk /</th><th class="hide-sm">Last poll</th>
-    </tr></thead>
-    <tbody id="rows"></tbody>
-  </table>
-  <div id="empty" class="empty" hidden><span id="emptyText">No servers configured.</span>
-    <a id="emptyLink" href="/servers">Add one</a>.</div>
+<div id="cards" class="server-grid"></div>
+<div id="empty" class="card empty" hidden>
+  <span id="emptyText">No servers configured.</span>
+  <a id="emptyLink" href="/servers">Add one</a>.
 </div>
 <script>
 (function () {
-  var rows = document.getElementById('rows');
+  var cards = document.getElementById('cards');
   var empty = document.getElementById('empty');
   var emptyText = document.getElementById('emptyText');
   var emptyLink = document.getElementById('emptyLink');
@@ -263,12 +305,11 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
   var pollBtn = document.getElementById('poll');
   var failureThreshold = 3;
 
-  function cell(text, className, label) {
-    var td = document.createElement('td');
-    if (className) td.className = className;
-    if (label) td.setAttribute('data-label', label);
-    td.textContent = text;
-    return td;
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
   }
 
   function isNumber(value) {
@@ -287,27 +328,11 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
     return Math.round(seconds / 3600) + ' h ago';
   }
 
-  function serverCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'Server');
-    var name = document.createElement('div');
-    name.className = 'mono';
-    name.textContent = server.name || server.host;
-    var host = document.createElement('div');
-    host.className = 'muted mono';
-    host.textContent = server.host + ':' + server.port;
-    td.appendChild(name);
-    td.appendChild(host);
-    return td;
-  }
-
   function failureClass(failures) {
     return failures >= 2 ? 'warn2' : 'warn1';
   }
 
-  function statusCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'Status');
+  function sshState(server) {
     var cls = 'idle';
     var label = 'Pending';
     var failures = isNumber(server.failures) ? server.failures : 0;
@@ -327,25 +352,10 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
       cls = failureClass(failures);
       label = 'OK';
     }
-    var chip = document.createElement('span');
-    chip.className = 'chip ' + cls;
-    chip.textContent = label;
-    td.appendChild(chip);
-    if (server.error) {
-      var err = document.createElement('div');
-      err.className = 'err-text' +
-                       (cls === 'warn1' || cls === 'warn2' ? ' ' + cls : '');
-      err.textContent = (!server.ok && failures > 0 ? failures + ' failed: ' : '') +
-                        server.error;
-      td.appendChild(err);
-    }
-    return td;
+    return {cls: cls, label: label, failures: failures};
   }
 
-  function pingCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'Ping');
-    var chip = document.createElement('span');
+  function pingState(server) {
     var cls = 'idle';
     var label = 'Pending';
     var failures = isNumber(server.pingFailures) ? server.pingFailures : 0;
@@ -365,104 +375,174 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
       cls = failureClass(failures);
       label = 'OK';
     }
-    chip.className = 'chip ' + cls;
-    chip.textContent = label;
-    td.appendChild(chip);
+    return {cls: cls, label: label, failures: failures};
+  }
+
+  function chip(cls, text, title) {
+    var node = el('span', 'chip ' + cls, text);
+    if (title) node.title = title;
+    return node;
+  }
+
+  function addErrors(card, server, ssh, ping) {
+    if (!server.enabled) return;
+    var lines = [];
+    if (!server.ok && server.error) {
+      lines.push((ssh.failures > 0 ? ssh.failures + ' failed: ' : '') +
+                 'SSH: ' + server.error);
+    }
     if (!server.pingOk && server.pingError) {
-      var err = document.createElement('div');
-      err.className = 'err-text' +
-                       (cls === 'warn1' || cls === 'warn2' ? ' ' + cls : '');
-      err.textContent = (failures > 0 ? failures + ' failed: ' : '') + server.pingError;
-      td.appendChild(err);
+      lines.push((ping.failures > 0 ? ping.failures + ' failed: ' : '') +
+                 'Ping: ' + server.pingError);
     }
-    return td;
+    for (var i = 0; i < lines.length; i++) {
+      var line = el('div', 'err-text', lines[i]);
+      card.appendChild(line);
+    }
   }
 
-  function cpuCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'CPU');
-    if (!isNumber(server.cpu)) {
-      td.textContent = '\u2014';
-      return td;
-    }
-    td.className = 'mono';
-    td.textContent = Math.round(server.cpu) + ' %';
-    return td;
+  function bar(percent) {
+    var safe = Math.max(0, Math.min(100, percent));
+    var node = el('div', 'bar' + (safe >= 90 ? ' hot' : ''));
+    var fill = el('i');
+    fill.style.width = safe.toFixed(1) + '%';
+    node.appendChild(fill);
+    return node;
   }
 
-  function memoryCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'Memory');
-    if (!isNumber(server.memUsed) || !isNumber(server.memTotal) || server.memTotal <= 0) {
-      td.textContent = '\u2014';
-      return td;
-    }
-    var pct = Math.min(100, Math.max(0, server.memUsed / server.memTotal * 100));
-    var text = document.createElement('div');
-    text.className = 'mono';
-    text.textContent = Math.round(server.memUsed) + ' / ' + Math.round(server.memTotal) +
-                       ' MB (' + pct.toFixed(0) + '%)';
-    var bar = document.createElement('div');
-    bar.className = 'bar' + (pct >= 90 ? ' hot' : '');
-    var fill = document.createElement('i');
-    fill.style.width = pct.toFixed(1) + '%';
-    bar.appendChild(fill);
-    td.appendChild(text);
-    td.appendChild(bar);
-    return td;
+  function percentText(value) {
+    return isNumber(value) ? Math.round(value) + '%' : '\u2014';
   }
 
-  function formatSize(mb) {
+  function usagePercent(used, total) {
+    if (!isNumber(used) || !isNumber(total) || total <= 0) return null;
+    return Math.max(0, Math.min(100, used / total * 100));
+  }
+
+  function formatMb(mb) {
     if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB';
     return Math.round(mb) + ' MB';
   }
 
-  function diskCell(server) {
-    var td = document.createElement('td');
-    td.setAttribute('data-label', 'Disk /');
-    if (!isNumber(server.diskUsed) || !isNumber(server.diskTotal) || server.diskTotal <= 0) {
-      td.textContent = '\u2014';
-      return td;
+  function usageText(used, total) {
+    if (!isNumber(used) || !isNumber(total) || total <= 0) return '';
+    return formatMb(used) + ' / ' + formatMb(total);
+  }
+
+  function formatUptime(seconds) {
+    if (!isNumber(seconds) || seconds < 0) return '\u2014';
+    var total = Math.floor(seconds);
+    var days = Math.floor(total / 86400);
+    var hours = Math.floor((total % 86400) / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    var secs = total % 60;
+    if (days > 0) return days + 'd ' + hours + 'h';
+    if (hours > 0) return hours + 'h ' + minutes + 'm';
+    if (minutes > 0) return minutes + 'm ' + secs + 's';
+    return secs + 's';
+  }
+
+  function coresText(cores) {
+    if (!isNumber(cores) || cores <= 0) return '';
+    var count = Math.round(cores);
+    return count + (count === 1 ? ' core' : ' cores');
+  }
+
+  function cpuInfoText(server) {
+    return 'CPU: ' + (server.cpuModel || 'model n/a');
+  }
+
+  function availabilityText(value) {
+    return isNumber(value) ? Math.round(value) + '%' : 'n/a';
+  }
+
+  function metricTile(label, value, sub, percent) {
+    var tile = el('div', 'metric');
+    tile.appendChild(el('div', 'k', label));
+    tile.appendChild(el('div', 'v', value));
+    if (isNumber(percent)) tile.appendChild(bar(percent));
+    if (sub) {
+      var detail = el('div', 's', sub);
+      detail.title = sub;
+      tile.appendChild(detail);
     }
-    var pct = Math.min(100, Math.max(0, server.diskUsed / server.diskTotal * 100));
-    var text = document.createElement('div');
-    text.className = 'mono';
-    text.textContent = formatSize(server.diskUsed) + ' / ' + formatSize(server.diskTotal) +
-                       ' (' + pct.toFixed(0) + '%)';
-    var bar = document.createElement('div');
-    bar.className = 'bar' + (pct >= 90 ? ' hot' : '');
-    var fill = document.createElement('i');
-    fill.style.width = pct.toFixed(1) + '%';
-    bar.appendChild(fill);
-    td.appendChild(text);
-    td.appendChild(bar);
-    return td;
+    return tile;
+  }
+
+  function serverCard(server) {
+    var card = el('article', 'srv');
+    var ssh = sshState(server);
+    var ping = pingState(server);
+
+    var head = el('div', 'srv-head');
+    var identity = el('div', 'srv-id');
+    identity.appendChild(el('div', 'srv-name', server.name || server.host));
+    identity.appendChild(el('div', 'srv-host', server.host + ':' + server.port));
+
+    var badges = el('div', 'badges');
+    badges.appendChild(chip(ssh.cls, 'SSH ' + ssh.label,
+                            'SSH poll status' +
+                            (ssh.failures > 0 ? ' (' + ssh.failures + ' failed)' : '')));
+    var pingTitle = 'Ping status';
+    if (isNumber(server.pingMs) && server.pingOk) {
+      pingTitle = 'Round trip time ' + Math.round(server.pingMs) + ' ms';
+    } else if (ping.failures > 0) {
+      pingTitle += ' (' + ping.failures + ' failed)';
+    }
+    badges.appendChild(chip(ping.cls, 'PING ' + ping.label, pingTitle));
+
+    head.appendChild(identity);
+    head.appendChild(badges);
+    card.appendChild(head);
+
+    addErrors(card, server, ssh, ping);
+
+    var memPercent = usagePercent(server.memUsed, server.memTotal);
+    var diskPercent = usagePercent(server.diskUsed, server.diskTotal);
+    var metrics = el('div', 'metrics');
+    metrics.appendChild(metricTile('CPU', percentText(server.cpu),
+                                   coresText(server.cpuCores),
+                                   isNumber(server.cpu) ? server.cpu : null));
+    metrics.appendChild(metricTile('Load 1m', num(server.load, 2), 'average', null));
+    metrics.appendChild(metricTile('Memory', percentText(memPercent),
+                                   usageText(server.memUsed, server.memTotal), memPercent));
+    metrics.appendChild(metricTile('Disk /', percentText(diskPercent),
+                                   usageText(server.diskUsed, server.diskTotal), diskPercent));
+    metrics.appendChild(metricTile('Uptime', formatUptime(server.uptimeSec), null, null));
+    metrics.appendChild(metricTile('TCP',
+                                   isNumber(server.tcpSessions)
+                                       ? String(Math.round(server.tcpSessions))
+                                       : '\u2014',
+                                   'sessions', null));
+    card.appendChild(metrics);
+
+    var foot = el('div', 'srv-foot');
+    var cpuInfo = el('span', 'cpu-info mono', cpuInfoText(server));
+    cpuInfo.title = cpuInfoText(server);
+    foot.appendChild(cpuInfo);
+    foot.appendChild(el('span', 'meta',
+                        'avail ' + availabilityText(server.availability) +
+                        ' \u00b7 ' + ago(server.ageMs)));
+    card.appendChild(foot);
+
+    return card;
   }
 
   function render(data) {
     failureThreshold = isNumber(data.failureThreshold) ? data.failureThreshold : 3;
-    rows.replaceChildren();
+    cards.replaceChildren();
+    var servers = data.servers || [];
     var enabledCount = 0;
-    for (var i = 0; i < data.servers.length; i++) {
-      var server = data.servers[i];
+    for (var i = 0; i < servers.length; i++) {
+      var server = servers[i];
       // The dashboard only shows servers that are actively monitored; paused
       // servers remain available on the Servers page.
       if (!server.enabled) continue;
       enabledCount++;
-      var tr = document.createElement('tr');
-      tr.appendChild(serverCell(server));
-      tr.appendChild(statusCell(server));
-      tr.appendChild(pingCell(server));
-      tr.appendChild(cpuCell(server));
-      tr.appendChild(cell(num(server.load, 2), 'mono', 'Load 1m'));
-      tr.appendChild(memoryCell(server));
-      tr.appendChild(diskCell(server));
-      var last = cell(ago(server.ageMs), 'muted hide-sm', 'Last poll');
-      tr.appendChild(last);
-      rows.appendChild(tr);
+      cards.appendChild(serverCard(server));
     }
     empty.hidden = enabledCount > 0;
-    if (data.servers.length > 0) {
+    if (servers.length > 0) {
       emptyText.textContent = 'No enabled servers.';
       emptyLink.textContent = 'Manage servers';
     } else {
@@ -476,15 +556,15 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
       status.textContent = 'Pinging servers\u2026';
       status.className = 'polling';
     } else {
-      status.textContent = 'SSH every ' + data.sshIntervalSec + ' s \u00B7 ping every ' +
-                           data.pingIntervalSec + ' s \u00B7 updated ' +
+      status.textContent = 'SSH every ' + data.sshIntervalSec + ' s \u00b7 ping every ' +
+                           data.pingIntervalSec + ' s \u00b7 updated ' +
                            new Date().toLocaleTimeString();
       status.className = 'muted';
     }
   }
 
   function refresh() {
-    fetch('/api/metrics', { cache: 'no-store' }).then(function (response) {
+    fetch('/api/metrics', {cache: 'no-store'}).then(function (response) {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       return response.json();
     }).then(render).catch(function () {
@@ -495,7 +575,7 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
 
   pollBtn.addEventListener('click', function () {
     pollBtn.disabled = true;
-    fetch('/api/poll', { method: 'POST' }).catch(function () {});
+    fetch('/api/poll', {method: 'POST'}).catch(function () {});
     setTimeout(refresh, 1200);
     setTimeout(function () { pollBtn.disabled = false; }, 4000);
   });

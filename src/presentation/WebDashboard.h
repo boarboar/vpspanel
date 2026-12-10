@@ -25,6 +25,7 @@ class WebDashboard {
   void handleServersPage();
   void handleSaveServer();
   void handleDeleteServer();
+  void handleSettingsPage();
   void handleSaveSettings();
   void handleConfigBackup();
   void handleConfigRestore();

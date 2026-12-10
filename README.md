@@ -17,10 +17,12 @@ independent schedule.
   interval: 15 s by default, while the SSH metrics poll every 60 s. Either
   interval can be changed without affecting the other.
 - Web dashboard at `http://<device-ip>/` with auto-refresh (5 s) and a
-  "Poll now" button. On narrow screens the metric and server tables switch to a
-  stacked card layout, so the whole page fits a phone without horizontal
-  clipping.
-- Server list and polling settings are managed at `http://<device-ip>/servers`.
+  "Poll now" button. Each server is shown as a compact card with ping, SSH
+  state, CPU/load, memory, disk, host uptime, CPU model/core count and active
+  TCP sessions; the cards reflow to a single column on a phone.
+- The server list is managed at `http://<device-ip>/servers`, and polling
+  preferences plus backup/restore live on a separate `http://<device-ip>/settings`
+  page.
 - Download a JSON **configuration backup** and restore it from the web UI. The
   backup includes the server list with SSH passwords and all polling/timezone
   settings, but not Wi-Fi credentials. Restore asks for confirmation first.
@@ -87,8 +89,9 @@ If you connect the optional TFT panel, wire it as described in
 
 | Page              | Purpose                                                              |
 | ----------------- | -------------------------------------------------------------------- |
-| `/`               | Live metrics: ping, status, CPU, load, memory (with bar), disk usage |
-| `/servers`        | Servers, polling settings, timezone, backup and restore              |
+| `/`               | Live server cards: status, ping, CPU/load, memory, disk, uptime, TCP |
+| `/servers`        | Add, edit, pause or delete servers                                   |
+| `/settings`       | Polling preferences, timezone, backup and restore                    |
 | `/config/backup`  | `GET` download a full configuration backup                           |
 | `/config/restore` | `POST` replace the configuration from a backup file                  |
 | `/api/metrics`    | JSON snapshot used by the dashboard                                  |
@@ -108,9 +111,9 @@ under the affected chip.
 
 ### Configuration backup and restore
 
-The **Servers → Settings** section has **Download backup** and **Restore from
-file** buttons. A backup is a JSON file containing every server entry —
-including its SSH password — plus the SSH/ping intervals, SSH timeout and
+The **Settings → Backup & restore** section has **Download backup** and
+**Restore from file** buttons. A backup is a JSON file containing every server
+entry — including its SSH password — plus the SSH/ping intervals, SSH timeout and
 timezone. Wi-Fi credentials are stored in a separate NVS entry and are not
 included, so restoring a backup never changes the network connection.
 
@@ -154,7 +157,8 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   not affect it.
 - Header: current local time (`HH:MM:SS`) next to the IP address. The ESP32
   internal RTC is synchronised from NTP every hour; the timezone is editable on
-  the web **Servers → Settings** page and is applied to the clock immediately.
+  the web **Settings → Preferences** page and is applied to the clock
+  immediately.
 - With more than four servers the view rotates to the next page every 7 s;
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
