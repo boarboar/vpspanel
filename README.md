@@ -230,9 +230,9 @@ strapping pin that must stay high during boot when its button is released.
 
 | Button | ESP32-C3 | Function                                                     |
 | ------ | -------- | ------------------------------------------------------------ |
-| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; detail screen: previous action; setup screen: previous key; system menu: previous item |
-| B      | GPIO 1   | Enter Selection mode / open details / activate the selected detail action / press setup key / activate menu item |
-| C      | GPIO 2   | Selection mode: next card; detail screen: next action; setup screen: next key; system menu: next item |
+| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; detail screen: previous action; setup screen: previous key; system menu/settings: previous item (settings edit: decrease value) |
+| B      | GPIO 1   | Enter Selection mode / open details / activate the selected detail action / press setup key / activate menu item / select or save a setting |
+| C      | GPIO 2   | Selection mode: next card; detail screen: next action; setup screen: next key; system menu/settings: next item (settings edit: increase value) |
 | common | GND      |                                                              |
 
 Pressing **A+B** together (within about 100 ms) on the dashboard or detail
@@ -240,12 +240,23 @@ screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
 **Poll now**, **Reboot** and **Factory reset**. **Close** returns to the
 dashboard, **Info** opens a system information screen (free RAM, free flash,
 PSRAM, chip temperature, uptime, SSID, MAC, IP address and build date; B returns
-to the menu), **Poll now** closes the menu and starts an SSH poll immediately,
-and **Reboot** restarts the board. **Factory reset** opens a confirmation
-dialog (Cancel is selected by default). Confirming clears the server list and
-all polling settings, empties the stored Wi-Fi credentials and reboots the
-board. On the next boot, if no Wi-Fi credentials are configured, the Wi-Fi
-setup dialog opens automatically. Settings is not implemented yet.
+to the menu), and **Settings** opens the on-device settings screen described
+below. **Poll now** closes the menu and starts an SSH poll immediately, and
+**Reboot** restarts the board. **Factory reset** opens a confirmation dialog
+(Cancel is selected by default). Confirming clears the server list and all
+polling settings, empties the stored Wi-Fi credentials and reboots the board. On
+the next boot, if no Wi-Fi credentials are configured, the Wi-Fi setup dialog
+opens automatically.
+
+The on-device settings screen lists **WiFi**, **SSH poll**, **Ping poll**,
+**Timezone** and **Back**. A/C move the selection and B activates it. Choosing
+**WiFi** opens the same on-screen keyboard as the boot splash; confirming it
+stores the credentials and reconnects. Choosing an interval or the timezone
+switches that row into an edit mode: A/C adjust the value and B saves it. The
+intervals are limited to 5–3600 seconds and use coarser steps for longer
+periods; the timezone is edited as a fixed GMT offset in 30-minute steps. Use the
+web settings page for full POSIX daylight-saving rules. Every saved change is
+written to NVS, and a new timezone is applied to the clock immediately.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in
 `src/config/input_config.h`): the reliable GPIO 1 button performs the C actions,
@@ -344,8 +355,10 @@ flags in `platformio.ini`; change both to match your board. Avoid GPIO 2, 8 and 
 - `src/config/time_config.h` — world clock defaults:
   - `VPSPANEL_TZ` — default POSIX timezone string, `"UTC-3"` (GMT+3; POSIX
     inverts the sign). It can be changed at runtime from the web **Servers →
-    Settings** page and is persisted in NVS. Use a full POSIX rule (e.g.
-    `"CET-1CEST,M3.5.0,M10.5.0/3"`) for daylight saving.
+    Settings** page, or on the TFT from **System menu → Settings** (fixed GMT
+    offsets in 30-minute steps), and is persisted in NVS. Use a full POSIX rule
+    (e.g. `"CET-1CEST,M3.5.0,M10.5.0/3"`) for daylight saving; the web page
+    accepts arbitrary rules.
   - `VPSPANEL_NTP_SERVER1` / `VPSPANEL_NTP_SERVER2` — NTP servers, default
     `pool.ntp.org` and `time.google.com`.
   - `VPSPANEL_NTP_SYNC_INTERVAL_MS` — resync period, default one hour.

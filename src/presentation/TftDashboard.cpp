@@ -230,6 +230,142 @@ constexpr int kInfoFooterY = 220;
 static_assert(kInfoFirstY + (9 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
               "system info rows must fit above the footer");
 
+// Settings screen layout: one label/value row per setting, plus a Back row.
+constexpr int kSettingsHeaderH = 28;
+constexpr int kSettingsX = 10;
+constexpr int kSettingsW = kScreenW - 20;
+constexpr int kSettingsFirstY = 38;
+constexpr int kSettingsRowH = 28;
+constexpr int kSettingsGap = 6;
+constexpr int kSettingsFooterY = 218;
+
+constexpr uint8_t kSettingsWifi = 0;
+constexpr uint8_t kSettingsSsh = 1;
+constexpr uint8_t kSettingsPing = 2;
+constexpr uint8_t kSettingsTimezone = 3;
+constexpr uint8_t kSettingsBack = 4;
+constexpr uint8_t kSettingsRowCount = 5;
+
+const char* const kSettingsLabels[kSettingsRowCount] = {
+    "WiFi", "SSH poll", "Ping poll", "Timezone", "Back"};
+
+static_assert(kSettingsFirstY + (kSettingsRowCount - 1) * (kSettingsRowH + kSettingsGap) +
+                      kSettingsRowH <=
+                  kSettingsFooterY - 4,
+              "settings rows must fit above the footer");
+
+// Timezone editing works with fixed UTC offsets in half-hour steps. The POSIX
+// strings stored in AppSettings invert the sign (UTC+3 is "UTC-3"), so both the
+// parser and the formatter take care of that.
+constexpr int kTimezoneStepMin = 30;
+constexpr int kTimezoneMinMin = -12 * 60;
+constexpr int kTimezoneMaxMin = 14 * 60;
+
+bool parseFixedTimezone(const String& tz, int& minutes) {
+  String text = tz;
+  text.trim();
+  if (text.length() == 0) return false;
+
+  int index = 0;
+  if (text.startsWith("UTC")) {
+    index = 3;
+  } else if (text.startsWith("GMT")) {
+    index = 3;
+  } else {
+    return false;
+  }
+
+  if (index >= static_cast<int>(text.length()) || text == "UTC0" || text == "GMT0") {
+    minutes = 0;
+    return true;
+  }
+
+  const char signChar = text[index++];
+  if (signChar != '+' && signChar != '-') return false;
+  // POSIX offsets are inverted: "UTC-3" is three hours east of UTC.
+  const int sign = signChar == '-' ? 1 : -1;
+
+  int hours = 0;
+  int digits = 0;
+  while (index < static_cast<int>(text.length()) && text[index] >= '0' &&
+         text[index] <= '9') {
+    hours = hours * 10 + (text[index] - '0');
+    ++digits;
+    ++index;
+    if (digits > 2) return false;
+  }
+  if (digits == 0) return false;
+
+  int mins = 0;
+  if (index < static_cast<int>(text.length())) {
+    if (text[index] != ':') return false;
+    ++index;
+    digits = 0;
+    while (index < static_cast<int>(text.length()) && text[index] >= '0' &&
+           text[index] <= '9') {
+      mins = mins * 10 + (text[index] - '0');
+      ++digits;
+      ++index;
+      if (digits > 2) return false;
+    }
+    if (digits == 0) return false;
+  }
+  if (index != static_cast<int>(text.length())) return false;
+  if (mins >= 60) return false;
+
+  const int total = sign * (hours * 60 + mins);
+  if (total < kTimezoneMinMin || total > kTimezoneMaxMin) return false;
+
+  minutes = total;
+  return true;
+}
+
+String formatPosixTimezone(int minutes) {
+  if (minutes == 0) return "UTC0";
+
+  const bool east = minutes > 0;
+  const int absolute = east ? minutes : -minutes;
+
+  String tz = "UTC";
+  tz += east ? '-' : '+';
+  tz += String(absolute / 60);
+  if (absolute % 60 != 0) {
+    tz += ':';
+    if (absolute % 60 < 10) tz += '0';
+    tz += String(absolute % 60);
+  }
+  return tz;
+}
+
+String formatTimezoneLabel(const String& tz) {
+  int minutes = 0;
+  if (!parseFixedTimezone(tz, minutes)) return tz;
+
+  if (minutes == 0) return "UTC";
+
+  const bool east = minutes > 0;
+  const int absolute = east ? minutes : -minutes;
+
+  String label = "GMT";
+  label += east ? '+' : '-';
+  label += String(absolute / 60);
+  if (absolute % 60 != 0) {
+    label += ':';
+    if (absolute % 60 < 10) label += '0';
+    label += String(absolute % 60);
+  }
+  return label;
+}
+
+// Coarser steps for long polling intervals: reaching one hour in five-second
+// increments would take hundreds of button presses.
+int intervalStep(uint16_t value) {
+  if (value < 60) return 5;
+  if (value < 300) return 15;
+  if (value < 600) return 30;
+  return 60;
+}
+
 int cardY(size_t slot) {
   return kCardY0 + static_cast<int>(slot) * (kCardH + kCardGap);
 }
@@ -686,6 +822,36 @@ void TftDashboard::update() {
     }
     renderSystemInfo();
     lastInfoRefreshMs_ = now;
+    return;
+  }
+
+  // Settings screen: repaint only the changed row and the footer hint.
+  if (view_ == View::Settings) {
+    if (!settingsFrameDrawn_) {
+      drawSettingsScreen();
+      settingsFrameDrawn_ = true;
+      settingsDrawnSelection_ = settingsSelection_;
+      settingsDrawnEditing_ = settingsEditing_;
+      settingsRowDirty_ = false;
+      settingsFooterDirty_ = false;
+      return;
+    }
+
+    if (settingsSelection_ != settingsDrawnSelection_) {
+      const uint8_t previous = settingsDrawnSelection_;
+      settingsDrawnSelection_ = settingsSelection_;
+      drawSettingsRow(previous);
+      drawSettingsRow(settingsSelection_);
+    } else if (settingsRowDirty_) {
+      drawSettingsRow(settingsSelection_);
+      settingsRowDirty_ = false;
+    }
+
+    if (settingsEditing_ != settingsDrawnEditing_ || settingsFooterDirty_) {
+      drawSettingsFooter();
+      settingsDrawnEditing_ = settingsEditing_;
+      settingsFooterDirty_ = false;
+    }
     return;
   }
 
@@ -1225,6 +1391,32 @@ void TftDashboard::handleButtons(uint32_t now) {
     return;
   }
 
+  if (view_ == View::Settings) {
+    // A previous "saved"/"failed" notice is dismissed by the next press.
+    if (settingsNotice_.length() > 0) {
+      settingsNotice_ = "";
+      settingsFooterDirty_ = true;
+    }
+
+    if (settingsEditing_) {
+      // Physical A/C adjust the value, physical B confirms and saves.
+      if (pressed & ButtonInput::kButtonA) adjustSettings(-1);
+      if (pressed & ButtonInput::kButtonB) adjustSettings(1);
+      if (pressed & ButtonInput::kButtonC) {
+        settingsEditing_ = false;
+        applySettings();
+        settingsRowDirty_ = true;
+        settingsFooterDirty_ = true;
+      }
+      return;
+    }
+
+    if (pressed & ButtonInput::kButtonA) moveSettings(-1);
+    if (pressed & ButtonInput::kButtonB) moveSettings(1);
+    if (pressed & ButtonInput::kButtonC) activateSettings();
+    return;
+  }
+
   if (view_ == View::Log) {
     // Physical B (logical C) returns to the detail screen; physical A/C
     // (logical A/B) scroll the wrapped output.
@@ -1283,13 +1475,15 @@ void TftDashboard::handleButtons(uint32_t now) {
 }
 
 void TftDashboard::openSetup() {
+  // The dialog is reachable from the boot splash and from the settings screen;
+  // remember which one has to be repainted when it closes.
+  setupReturnView_ = view_;
   view_ = View::Setup;
   setupDialog_.open(wifiSsid_, wifiPassword_);
 }
 
 void TftDashboard::closeSetup(uint32_t now, bool ok) {
-  // OK applies the entered credentials; Cancel keeps the current ones. Either
-  // way the splash is shown again until the boot-time attempt finishes.
+  // OK applies the entered credentials; Cancel keeps the current ones.
   if (ok) {
     wifiSsid_ = setupDialog_.ssid();
     wifiPassword_ = setupDialog_.password();
@@ -1298,9 +1492,20 @@ void TftDashboard::closeSetup(uint32_t now, bool ok) {
   Serial.println(ok ? F("WiFi setup: credentials submitted") : F("WiFi setup: cancelled"));
 
   setupDialog_.close();
-  view_ = View::Splash;
-  splashHoldUntilMs_ = now + kSplashResumeHoldMs;
-  drawSplash(wifiSsid_);
+
+  if (setupReturnView_ == View::Settings) {
+    view_ = View::Settings;
+    settingsFrameDrawn_ = false;  // the dialog overwrote the whole screen
+    settingsEditing_ = false;
+    settingsDrawnEditing_ = false;
+    settingsRowDirty_ = false;
+    settingsFooterDirty_ = false;
+  } else {
+    view_ = View::Splash;
+    splashHoldUntilMs_ = now + kSplashResumeHoldMs;
+    drawSplash(wifiSsid_);
+  }
+  setupReturnView_ = View::Splash;
 }
 
 void TftDashboard::openSystemMenu() {
@@ -1336,6 +1541,9 @@ void TftDashboard::activateSystemMenu() {
     case kMenuInfo:
       openSystemInfo();
       break;
+    case kMenuSettings:
+      openSettings();
+      break;
     case kMenuPollNow:
       Serial.println(F("Menu: poll now"));
       monitor_.requestPoll();
@@ -1350,7 +1558,6 @@ void TftDashboard::activateSystemMenu() {
       openFactoryResetConfirm();
       break;
     default:
-      // Settings is a placeholder for now.
       break;
   }
 }
@@ -1458,6 +1665,203 @@ void TftDashboard::renderSystemInfo() {
     const int y = kInfoFirstY + static_cast<int>(i) * kInfoRowStep;
     drawField(infoValues_[i], ellipsize(tft_, values[i], 2, kScreenW - 20 - kInfoLabelW),
               kInfoRowX + kInfoLabelW, y + 2, 2, kText, kScreenW - 10);
+  }
+}
+
+void TftDashboard::openSettings() {
+  view_ = View::Settings;
+  settingsDraft_ = registry_.settings();
+  settingsSelection_ = kSettingsWifi;
+  settingsDrawnSelection_ = kSettingsWifi;
+  settingsEditing_ = false;
+  settingsDrawnEditing_ = false;
+  settingsRowDirty_ = false;
+  settingsFooterDirty_ = false;
+  settingsNotice_ = "";
+  settingsFrameDrawn_ = false;
+  Serial.println(F("Menu: settings opened"));
+}
+
+void TftDashboard::closeSettings() {
+  view_ = View::SystemMenu;
+  settingsEditing_ = false;
+  settingsFrameDrawn_ = false;
+  // The settings screen overwrote the menu, so it has to be repainted.
+  menuDrawn_ = false;
+  Serial.println(F("Menu: settings closed"));
+}
+
+void TftDashboard::moveSettings(int delta) {
+  int next = static_cast<int>(settingsSelection_) + delta;
+  if (next < 0) next = kSettingsRowCount - 1;
+  if (next >= kSettingsRowCount) next = 0;
+  settingsSelection_ = static_cast<uint8_t>(next);
+}
+
+void TftDashboard::activateSettings() {
+  settingsNotice_ = "";
+
+  switch (settingsSelection_) {
+    case kSettingsWifi:
+      openSettingsWifi();
+      break;
+    case kSettingsSsh:
+    case kSettingsPing:
+    case kSettingsTimezone:
+      settingsEditing_ = true;
+      settingsRowDirty_ = true;
+      settingsFooterDirty_ = true;
+      break;
+    case kSettingsBack:
+      closeSettings();
+      break;
+    default:
+      break;
+  }
+}
+
+void TftDashboard::openSettingsWifi() {
+  Serial.println(F("Settings: WiFi setup opened"));
+  openSetup();
+}
+
+void TftDashboard::adjustSettings(int delta) {
+  switch (settingsSelection_) {
+    case kSettingsSsh: {
+      const int step = intervalStep(settingsDraft_.sshIntervalSec);
+      int value = static_cast<int>(settingsDraft_.sshIntervalSec) + delta * step;
+      if (value < AppSettings::kMinSshIntervalSec) value = AppSettings::kMinSshIntervalSec;
+      if (value > AppSettings::kMaxSshIntervalSec) value = AppSettings::kMaxSshIntervalSec;
+      settingsDraft_.sshIntervalSec = static_cast<uint16_t>(value);
+      break;
+    }
+    case kSettingsPing: {
+      const int step = intervalStep(settingsDraft_.pingIntervalSec);
+      int value = static_cast<int>(settingsDraft_.pingIntervalSec) + delta * step;
+      if (value < AppSettings::kMinPingIntervalSec) value = AppSettings::kMinPingIntervalSec;
+      if (value > AppSettings::kMaxPingIntervalSec) value = AppSettings::kMaxPingIntervalSec;
+      settingsDraft_.pingIntervalSec = static_cast<uint16_t>(value);
+      break;
+    }
+    case kSettingsTimezone: {
+      int minutes = 0;
+      // A custom POSIX rule (for example a daylight-saving zone set on the web
+      // page) starts editing at UTC; the first adjustment replaces it with a
+      // fixed offset, which is the only form the three-button UI can edit.
+      if (!parseFixedTimezone(settingsDraft_.timezone, minutes)) minutes = 0;
+      int next = minutes + delta * kTimezoneStepMin;
+      if (next < kTimezoneMinMin) next = kTimezoneMaxMin;
+      if (next > kTimezoneMaxMin) next = kTimezoneMinMin;
+      settingsDraft_.timezone = formatPosixTimezone(next);
+      break;
+    }
+    default:
+      return;
+  }
+
+  settingsRowDirty_ = true;
+}
+
+void TftDashboard::applySettings() {
+  const AppSettings before = registry_.settings();
+  const bool changed = before.sshIntervalSec != settingsDraft_.sshIntervalSec ||
+                       before.pingIntervalSec != settingsDraft_.pingIntervalSec ||
+                       before.timezone != settingsDraft_.timezone;
+  if (!changed) return;
+
+  if (!registry_.updateSettings(settingsDraft_)) {
+    settingsNotice_ = "Save failed";
+    settingsDraft_ = registry_.settings();
+    Serial.println(F("Settings: could not save the settings"));
+  } else {
+    const AppSettings saved = registry_.settings();
+    settingsDraft_ = saved;
+    // Apply the timezone immediately so the clock in the header switches zone
+    // without a reboot.
+    if (before.timezone != saved.timezone) {
+      WorldTime::setTimezone(saved.timezone.c_str());
+    }
+    settingsNotice_ = "Saved";
+    monitor_.requestPoll();
+    monitor_.requestPing();
+    Serial.printf("Settings: SSH %us, ping %us, TZ %s\n",
+                  static_cast<unsigned>(saved.sshIntervalSec),
+                  static_cast<unsigned>(saved.pingIntervalSec), saved.timezone.c_str());
+  }
+
+  settingsFooterDirty_ = true;
+}
+
+String TftDashboard::settingsValue(uint8_t index) const {
+  switch (index) {
+    case kSettingsWifi:
+      return wifiSsid_.length() > 0 ? wifiSsid_ : String("not set");
+    case kSettingsSsh:
+      return String(settingsDraft_.sshIntervalSec) + " s";
+    case kSettingsPing:
+      return String(settingsDraft_.pingIntervalSec) + " s";
+    case kSettingsTimezone:
+      return formatTimezoneLabel(settingsDraft_.timezone);
+    default:
+      return String();
+  }
+}
+
+void TftDashboard::drawSettingsScreen() {
+  tft_.fillScreen(kPanel);
+  tft_.fillRect(0, 0, kScreenW, kSettingsHeaderH, kBg);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kBg);
+  tft_.drawString("SETTINGS", 8, 5, 2);
+
+  for (uint8_t i = 0; i < kSettingsRowCount; ++i) drawSettingsRow(i);
+  drawSettingsFooter();
+}
+
+void TftDashboard::drawSettingsRow(uint8_t index) {
+  const int y = kSettingsFirstY + static_cast<int>(index) * (kSettingsRowH + kSettingsGap);
+  const bool selected = index == settingsSelection_;
+  const uint16_t background = selected ? kPanel2 : kPanel;
+
+  // Repainting the whole row rectangle removes the old fill, border and marker.
+  tft_.fillRoundRect(kSettingsX, y, kSettingsW, kSettingsRowH, 6, background);
+  tft_.drawRoundRect(kSettingsX, y, kSettingsW, kSettingsRowH, 6,
+                     selected ? kSelected : kLine);
+
+  if (selected) {
+    tft_.fillRect(kSettingsX + 6, y + 8, 4, kSettingsRowH - 16, kSelected);
+  }
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(selected ? kSelected : kText, background);
+  tft_.drawString(kSettingsLabels[index], kSettingsX + 16, y + 6, 2);
+
+  String value = settingsValue(index);
+  if (selected && settingsEditing_) value = "< " + value + " >";
+
+  const int valueRight = kSettingsX + kSettingsW - 12;
+  const int labelWidth = tft_.textWidth(kSettingsLabels[index], 2);
+  const int maxWidth = valueRight - (kSettingsX + 16 + labelWidth + 8);
+  const String shown = ellipsize(tft_, value, 2, maxWidth);
+
+  tft_.setTextDatum(MR_DATUM);
+  tft_.setTextColor(selected ? kSelected : kMuted, background);
+  tft_.drawString(shown, valueRight, y + kSettingsRowH / 2, 2);
+  tft_.setTextDatum(TL_DATUM);
+}
+
+void TftDashboard::drawSettingsFooter() {
+  tft_.fillRect(0, kSettingsFooterY - 4, kScreenW, kScreenH - (kSettingsFooterY - 4), kPanel);
+
+  tft_.setTextDatum(TL_DATUM);
+  if (settingsNotice_.length() > 0) {
+    tft_.setTextColor(settingsNotice_ == "Saved" ? kOk : kErr, kPanel);
+    tft_.drawString(settingsNotice_, kSettingsX, kSettingsFooterY, 1);
+  } else {
+    tft_.setTextColor(kMuted, kPanel);
+    tft_.drawString(settingsEditing_ ? "A/C: adjust   B: save" : "A/C: move   B: select",
+                    kSettingsX, kSettingsFooterY, 1);
   }
 }
 

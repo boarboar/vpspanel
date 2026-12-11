@@ -77,6 +77,7 @@ class TftDashboard {
     Log,
     SystemMenu,
     SystemInfo,
+    Settings,
     FactoryResetConfirm,
   };
 
@@ -212,6 +213,22 @@ class TftDashboard {
   void drawSystemInfoFrame();
   void renderSystemInfo();
 
+  // Settings screen, opened from the system menu. The list holds the Wi-Fi
+  // credentials, the two polling intervals and the timezone. A/C move the
+  // selection and B activates it; interval and timezone rows switch into an
+  // inline edit mode where A/C adjust the value and B saves it.
+  void openSettings();
+  void closeSettings();
+  void moveSettings(int delta);
+  void activateSettings();
+  void adjustSettings(int delta);
+  void applySettings();
+  void openSettingsWifi();
+  void drawSettingsScreen();
+  void drawSettingsRow(uint8_t index);
+  void drawSettingsFooter();
+  String settingsValue(uint8_t index) const;
+
   // Factory-reset confirmation dialog. Cancel is selected by default; Reset
   // invokes factoryResetHandler_.
   void openFactoryResetConfirm();
@@ -268,6 +285,23 @@ class TftDashboard {
   bool infoFrameDrawn_ = false;
   uint32_t lastInfoRefreshMs_ = 0;
   TextField infoValues_[kSystemInfoRows];
+
+  // Settings screen. The draft is loaded from the registry when the screen
+  // opens and only written back when an edited row is confirmed, so moving the
+  // selection never touches the flash.
+  bool settingsFrameDrawn_ = false;
+  uint8_t settingsSelection_ = 0;
+  uint8_t settingsDrawnSelection_ = 0;
+  bool settingsEditing_ = false;
+  bool settingsDrawnEditing_ = false;
+  bool settingsRowDirty_ = false;
+  bool settingsFooterDirty_ = false;
+  AppSettings settingsDraft_;
+  String settingsNotice_;
+
+  // Which screen the Wi-Fi setup dialog returns to. The dialog is also opened
+  // from the boot splash and from the settings screen.
+  View setupReturnView_ = View::Splash;
 
   // Factory-reset dialog: 0 = Cancel (default), 1 = Reset.
   uint8_t factoryResetSelection_ = 0;
