@@ -45,7 +45,7 @@ independent schedule.
 - Three buttons (**A/B/C**) on the TFT build: select a card, open its detail
   screen, return to the dashboard, and enter Wi-Fi credentials with an on-screen
   keyboard from the boot splash.
-- **A+B** opens a system menu with Close, Info, Settings, Poll now, Reboot and
+- **A+B** opens a system menu with Back, Info, Settings, Poll now, Reboot and
   Factory reset. A/C move the selection and B activates it.
 
 ## Setup
@@ -236,8 +236,8 @@ strapping pin that must stay high during boot when its button is released.
 | common | GND      |                                                              |
 
 Pressing **A+B** together (within about 100 ms) on the dashboard or detail
-screen opens the system menu. Its items are **Close**, **Info**, **Settings**,
-**Poll now**, **Reboot** and **Factory reset**. **Close** returns to the
+screen opens the system menu. Its items are **Back**, **Info**, **Settings**,
+**Poll now**, **Reboot** and **Factory reset**. **Back** returns to the
 dashboard, **Info** opens a system information screen (free RAM, free flash,
 PSRAM, chip temperature, uptime, SSID, MAC, IP address and build date; B returns
 to the menu), and **Settings** opens the on-device settings screen described
@@ -248,15 +248,17 @@ polling settings, empties the stored Wi-Fi credentials and reboots the board. On
 the next boot, if no Wi-Fi credentials are configured, the Wi-Fi setup dialog
 opens automatically.
 
-The on-device settings screen lists **WiFi**, **SSH poll**, **Ping poll**,
-**Timezone** and **Back**. A/C move the selection and B activates it. Choosing
-**WiFi** opens the same on-screen keyboard as the boot splash; confirming it
-stores the credentials and reconnects. Choosing an interval or the timezone
-switches that row into an edit mode: A/C adjust the value and B saves it. The
-intervals are limited to 5–3600 seconds and use coarser steps for longer
-periods; the timezone is edited as a fixed GMT offset in 30-minute steps. Use the
-web settings page for full POSIX daylight-saving rules. Every saved change is
-written to NVS, and a new timezone is applied to the clock immediately.
+The on-device settings screen lists **WiFi**, **SSH poll**, **SSH timeout**,
+**Ping poll**, **Timezone** and **Back**. A/C move the selection and B activates
+it. Choosing **WiFi** opens the same on-screen keyboard as the boot splash;
+confirming it stores the credentials and reconnects. Choosing an interval, the
+timeout or the timezone switches that row into an edit mode: A/C adjust the
+value and B saves it. The intervals are limited to 5–3600 seconds and use
+coarser steps for longer periods; the SSH timeout is limited to 2–60 seconds
+with one-second steps near the minimum and coarser steps above it. The timezone
+is edited as a fixed GMT offset in 30-minute steps. Use the web settings page for
+full POSIX daylight-saving rules. Every saved change is written to NVS, and a
+new timezone is applied to the clock immediately.
 
 The B and C roles are swapped (`VPSPANEL_SWAP_B_C` in
 `src/config/input_config.h`): the reliable GPIO 1 button performs the C actions,
@@ -390,12 +392,13 @@ source. If colours are inverted (light background instead of dark), add
 
 The panel is drawn from its own 10 KB FreeRTOS task, so a slow SPI refresh never
 blocks HTTP responses or the SSH poller. A separate tiny task samples the three
-buttons every 2 ms and debounces them with a 16-sample majority vote: about
-20 ms of mostly-pressed samples accepts a press, and about 22 ms of
-mostly-released samples accepts the release. Unlike a "must stay stable for
-20 ms" rule, a single noisy sample cannot hold a released button latched as
-pressed (which used to make the next press disappear), so neither a long redraw
-nor contact bounce can swallow or duplicate a tap.
+buttons every 2 ms and debounces them by integrating the pin level over time:
+about 20 ms of net pressed time accepts a press, and about 10 ms of net
+released time accepts the release. Unlike a "must stay stable for 20 ms" rule,
+a single noisy sample cannot hold a released button latched as pressed (which
+used to make the next press disappear). Unlike a fixed sample count, the
+window stays 20 ms even when the task is delayed by Wi-Fi or a long redraw, so
+neither a busy system nor contact bounce can swallow or duplicate a tap.
 
 ## Built-in status LED
 
@@ -491,8 +494,9 @@ different presentation (MQTT, display, etc.) only needs to observe
   redraws the TFT at its own pace and never touches the network. The panel is
   initialised from `setup()` before Wi-Fi, then handed over to this task.
 - **Button task** — 2 KB stack, samples the A/B/C pins every 2 ms and debounces
-  them with a 16-sample majority vote, independently of the display, so a tap
-  is not lost while the panel is being redrawn and noise cannot latch a button.
+  them with a time-based integrator, independently of the display, so a tap is
+  not lost while the panel is being redrawn, a delayed sample does not stretch
+  the debounce window, and noise cannot latch a button.
 - **Status LED** — no task of its own: non-blocking `StatusLed::update()` calls
   from the loop task and the boot-time Wi-Fi connect loop drive the blink.
 - Shared state (`ServerRegistry`, latest metrics) is protected by FreeRTOS
@@ -555,15 +559,15 @@ Free heap: 245000 bytes
 - `kPollTaskStack` / `kPingTaskStack` in `src/main.cpp` — increase the SSH stack
   if SSH crashes with stack overflow (LibSSH's own exec example uses 51 KB).
 - SSH poll interval 5–3600 s, ping interval 5–3600 s, SSH timeout 2–60 s and
-  the POSIX timezone (editable on the web page). The two intervals are
-  independent.
+  the POSIX timezone (the intervals and timeout are editable on the device and
+  the web page). The two intervals are independent.
 - The ping probe uses one ICMP echo with a 1 s reply timeout
   (`src/infra/PingProvider.cpp`).
 - The remote command is a single line in
   `src/infra/SshMetricsProvider.cpp`; extend the parser in
   `src/domain/MetricsParser.cpp` if you add metrics.
 - Display refresh (1 s), paging interval (7 s), button sampling (2 ms), the
-  button debounce window (16 samples, about 20 ms press / 22 ms release) and
+  button debounce window (about 20 ms press / 10 ms release of net time) and
   servers per page are constants in
   `src/presentation/TftDashboard.cpp` / `src/infra/ButtonInput.h`; the
   Selection-mode timeout is in `src/config/input_config.h`, and the setup

@@ -10,15 +10,16 @@
 // full-screen SPI refresh blocks the display task for tens of milliseconds, and
 // a tap that started and ended inside one of those refreshes used to be lost.
 //
-// The debouncer keeps a short history of samples and decides by majority
-// instead of requiring the pin to stay at one level without interruption. A
-// press is accepted once at least kPressSamples of the last kHistoryBits
-// samples read pressed; it is released once at most kReleaseSamples do. This
-// still filters contact bounce, but a single noisy sample can no longer keep a
-// released button stuck "pressed". With the old continuous-stability rule that
-// could happen indefinitely, so the next press produced no new event until the
-// line happened to be quiet for a whole debounce interval -- the "button works,
-// then needs several attempts" failure.
+// The debouncer integrates the pin level over time instead of counting samples
+// or requiring an uninterrupted stable interval. Pressed samples add their
+// duration to a candidate score, released samples subtract it; a press is
+// accepted after kPressMs of net pressed time and a release after kReleaseMs of
+// net released time. Because the score is measured in milliseconds, a busy
+// Wi-Fi stack or a long display refresh that delays the sampling task cannot
+// stretch the debounce window. Contact bounce adds and subtracts roughly equal
+// amounts, so it neither fires early nor keeps a released button stuck
+// "pressed" -- the failure that used to swallow the next press. Releasing a
+// little faster than pressing makes that recovery even more reliable.
 class ButtonInput {
  public:
   // Logical roles. The physical B and C buttons can trade roles with
@@ -43,29 +44,31 @@ class ButtonInput {
 
  private:
   struct State {
-    // Recent samples, newest in bit 0; a set bit means "pressed". Keeping the
-    // whole history (instead of just the last level) is what makes the vote
-    // tolerant of an isolated bounce or noise spike on either edge.
-    uint16_t history = 0;
+    // Net time at the level opposite to `stable`, in milliseconds. While the
+    // button is released this is the pressed time accumulated so far; while it
+    // is pressed it is the released time. Measuring time instead of samples is
+    // what keeps the debounce window correct when the sampling task runs late.
+    int16_t score = 0;
     bool stable = false;            // debounced level
     uint32_t stableSinceMs = 0;     // when the stable level last changed
+    uint32_t lastSampleMs = 0;      // when sample() last looked at this pin
   };
 
   static constexpr uint8_t kButtonCount = 3;
   static constexpr uint32_t kSamplePeriodMs = 2;
-  static constexpr uint8_t kHistoryBits = 16;
-  static constexpr uint16_t kHistoryMask = (1u << kHistoryBits) - 1u;
-  // 10 of 16 samples (about 20 ms) must read pressed to accept a press, the
-  // same latency as the old continuous-stability rule. Because the samples do
-  // not have to be consecutive, a short burst of bounce or noise can no longer
-  // postpone the press indefinitely.
-  static constexpr uint8_t kPressSamples = 10;
-  // A pressed button is released once at most 5 of the last 16 samples still
-  // read pressed (about 22 ms of a released majority). The hysteresis gap
-  // between the two thresholds keeps a noisy line from oscillating, while the
-  // non-consecutive vote means a single spike can no longer latch the button
-  // pressed and swallow every following press.
-  static constexpr uint8_t kReleaseSamples = 5;
+  // Net time a new level must accumulate before it replaces the stable one.
+  // The values are time, not sample counts, so the latency stays the same
+  // regardless of how often the sampling task actually gets to run. Release is
+  // deliberately shorter than press: once the contacts have separated the next
+  // press must be accepted promptly, and a line that is mostly quiet should
+  // never stay latched as pressed.
+  static constexpr int16_t kPressMs = 20;
+  static constexpr int16_t kReleaseMs = 10;
+  // A single delayed sample may only contribute this much. Without the cap one
+  // sample after a long scheduling stall could flip the state by itself;
+  // with it a press always needs at least two samples, but never the fixed ten
+  // that the old 10-of-16 vote required.
+  static constexpr int16_t kMaxSampleStepMs = 10;
   // Two buttons only form the A+B chord when they were pressed within this
   // window. Holding A and pressing B later must report B normally instead of
   // silently turning the pair into a chord.

@@ -214,9 +214,10 @@ class TftDashboard {
   void renderSystemInfo();
 
   // Settings screen, opened from the system menu. The list holds the Wi-Fi
-  // credentials, the two polling intervals and the timezone. A/C move the
-  // selection and B activates it; interval and timezone rows switch into an
-  // inline edit mode where A/C adjust the value and B saves it.
+  // credentials, the two polling intervals, the SSH timeout and the timezone.
+  // A/C move the selection and B activates it; interval, timeout and timezone
+  // rows switch into an inline edit mode where A/C adjust the value and B saves
+  // it.
   void openSettings();
   void closeSettings();
   void moveSettings(int delta);

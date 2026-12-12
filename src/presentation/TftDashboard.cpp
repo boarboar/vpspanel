@@ -175,7 +175,7 @@ constexpr int kMenuRowH = 24;
 constexpr int kMenuGap = 4;
 constexpr int kMenuFooterY = 218;
 
-constexpr uint8_t kMenuClose = 0;
+constexpr uint8_t kMenuBack = 0;
 constexpr uint8_t kMenuInfo = 1;
 constexpr uint8_t kMenuSettings = 2;
 constexpr uint8_t kMenuPollNow = 3;
@@ -184,7 +184,7 @@ constexpr uint8_t kMenuFactoryReset = 5;
 constexpr uint8_t kMenuItemCount = 6;
 
 const char* const kMenuLabels[kMenuItemCount] = {
-    "Close", "Info", "Settings", "Poll now", "Reboot", "Factory reset"};
+    "Back", "Info", "Settings", "Poll now", "Reboot", "Factory reset"};
 
 static_assert(kMenuFirstY + (kMenuItemCount - 1) * (kMenuRowH + kMenuGap) + kMenuRowH <=
                   kMenuFooterY - 10,
@@ -235,19 +235,20 @@ constexpr int kSettingsHeaderH = 28;
 constexpr int kSettingsX = 10;
 constexpr int kSettingsW = kScreenW - 20;
 constexpr int kSettingsFirstY = 38;
-constexpr int kSettingsRowH = 28;
-constexpr int kSettingsGap = 6;
+constexpr int kSettingsRowH = 25;
+constexpr int kSettingsGap = 4;
 constexpr int kSettingsFooterY = 218;
 
 constexpr uint8_t kSettingsWifi = 0;
 constexpr uint8_t kSettingsSsh = 1;
-constexpr uint8_t kSettingsPing = 2;
-constexpr uint8_t kSettingsTimezone = 3;
-constexpr uint8_t kSettingsBack = 4;
-constexpr uint8_t kSettingsRowCount = 5;
+constexpr uint8_t kSettingsSshTimeout = 2;
+constexpr uint8_t kSettingsPing = 3;
+constexpr uint8_t kSettingsTimezone = 4;
+constexpr uint8_t kSettingsBack = 5;
+constexpr uint8_t kSettingsRowCount = 6;
 
 const char* const kSettingsLabels[kSettingsRowCount] = {
-    "WiFi", "SSH poll", "Ping poll", "Timezone", "Back"};
+    "WiFi", "SSH poll", "SSH timeout", "Ping poll", "Timezone", "Back"};
 
 static_assert(kSettingsFirstY + (kSettingsRowCount - 1) * (kSettingsRowH + kSettingsGap) +
                       kSettingsRowH <=
@@ -364,6 +365,14 @@ int intervalStep(uint16_t value) {
   if (value < 300) return 15;
   if (value < 600) return 30;
   return 60;
+}
+
+// Fine control near the lower timeout limit, coarser steps above it. The whole
+// 2-60 s range is reachable with a reasonable number of button presses.
+int timeoutStep(uint16_t value) {
+  if (value < 10) return 1;
+  if (value < 30) return 5;
+  return 10;
 }
 
 int cardY(size_t slot) {
@@ -1513,7 +1522,7 @@ void TftDashboard::openSystemMenu() {
   detailId_ = "";
   resetDetail();
   view_ = View::SystemMenu;
-  menuSelection_ = kMenuClose;
+  menuSelection_ = kMenuBack;
   menuDrawn_ = false;
   Serial.println(F("Menu: system menu opened"));
 }
@@ -1535,7 +1544,7 @@ void TftDashboard::moveSystemMenu(int delta) {
 
 void TftDashboard::activateSystemMenu() {
   switch (menuSelection_) {
-    case kMenuClose:
+    case kMenuBack:
       closeSystemMenu(millis());
       break;
     case kMenuInfo:
@@ -1706,6 +1715,7 @@ void TftDashboard::activateSettings() {
       openSettingsWifi();
       break;
     case kSettingsSsh:
+    case kSettingsSshTimeout:
     case kSettingsPing:
     case kSettingsTimezone:
       settingsEditing_ = true;
@@ -1733,6 +1743,14 @@ void TftDashboard::adjustSettings(int delta) {
       if (value < AppSettings::kMinSshIntervalSec) value = AppSettings::kMinSshIntervalSec;
       if (value > AppSettings::kMaxSshIntervalSec) value = AppSettings::kMaxSshIntervalSec;
       settingsDraft_.sshIntervalSec = static_cast<uint16_t>(value);
+      break;
+    }
+    case kSettingsSshTimeout: {
+      const int step = timeoutStep(settingsDraft_.sshTimeoutSec);
+      int value = static_cast<int>(settingsDraft_.sshTimeoutSec) + delta * step;
+      if (value < AppSettings::kMinSshTimeoutSec) value = AppSettings::kMinSshTimeoutSec;
+      if (value > AppSettings::kMaxSshTimeoutSec) value = AppSettings::kMaxSshTimeoutSec;
+      settingsDraft_.sshTimeoutSec = static_cast<uint16_t>(value);
       break;
     }
     case kSettingsPing: {
@@ -1765,6 +1783,7 @@ void TftDashboard::adjustSettings(int delta) {
 void TftDashboard::applySettings() {
   const AppSettings before = registry_.settings();
   const bool changed = before.sshIntervalSec != settingsDraft_.sshIntervalSec ||
+                       before.sshTimeoutSec != settingsDraft_.sshTimeoutSec ||
                        before.pingIntervalSec != settingsDraft_.pingIntervalSec ||
                        before.timezone != settingsDraft_.timezone;
   if (!changed) return;
@@ -1784,8 +1803,9 @@ void TftDashboard::applySettings() {
     settingsNotice_ = "Saved";
     monitor_.requestPoll();
     monitor_.requestPing();
-    Serial.printf("Settings: SSH %us, ping %us, TZ %s\n",
+    Serial.printf("Settings: SSH %us, timeout %us, ping %us, TZ %s\n",
                   static_cast<unsigned>(saved.sshIntervalSec),
+                  static_cast<unsigned>(saved.sshTimeoutSec),
                   static_cast<unsigned>(saved.pingIntervalSec), saved.timezone.c_str());
   }
 
@@ -1798,6 +1818,8 @@ String TftDashboard::settingsValue(uint8_t index) const {
       return wifiSsid_.length() > 0 ? wifiSsid_ : String("not set");
     case kSettingsSsh:
       return String(settingsDraft_.sshIntervalSec) + " s";
+    case kSettingsSshTimeout:
+      return String(settingsDraft_.sshTimeoutSec) + " s";
     case kSettingsPing:
       return String(settingsDraft_.pingIntervalSec) + " s";
     case kSettingsTimezone:

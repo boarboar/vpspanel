@@ -35,9 +35,10 @@ void ButtonInput::begin() {
     State& state = buttons_[i];
     const int pin = pinFor(i);
     if (pin < 0) {
-      state.history = 0;
+      state.score = 0;
       state.stable = false;
       state.stableSinceMs = now;
+      state.lastSampleMs = now;
       continue;
     }
 
@@ -50,9 +51,10 @@ void ButtonInput::begin() {
     // A button that is already held during begin() is the initial state, not a
     // press. It has to be released and pressed again to generate an event.
     const bool pressed = readPressed(pin);
-    state.history = pressed ? kHistoryMask : 0;
+    state.score = 0;
     state.stable = pressed;
     state.stableSinceMs = now;
+    state.lastSampleMs = now;
   }
 
   initialized_ = true;
@@ -103,21 +105,47 @@ void ButtonInput::sample() {
     State& state = buttons_[i];
     const bool level = readPressed(pin);
 
-    // Slide the sample into the history and decide by majority. A single bad
-    // sample shifts the count by one instead of resetting the whole timer, so
-    // noise on the release edge can no longer hold a button pressed forever.
-    state.history = static_cast<uint16_t>(
-        ((state.history << 1) | (level ? 1u : 0u)) & kHistoryMask);
-    const uint8_t pressedSamples = static_cast<uint8_t>(
-        __builtin_popcount(static_cast<unsigned>(state.history)));
+    // Score the pin by elapsed time, not by sample count. A delayed sample (for
+    // example while Wi-Fi or a flash write keeps this task off the CPU) still
+    // contributes at most kMaxSampleStepMs instead of either resetting the
+    // debounce or being ignored. A normal 2 ms cadence therefore accepts a
+    // press after ten samples; a stalled cadence accepts it after a couple of
+    // samples instead of needing ten more, which is what lost the tap before.
+    uint32_t elapsed = now - state.lastSampleMs;
+    state.lastSampleMs = now;
+    if (elapsed > static_cast<uint32_t>(kMaxSampleStepMs)) {
+      elapsed = static_cast<uint32_t>(kMaxSampleStepMs);
+    }
+    const int16_t step = static_cast<int16_t>(elapsed);
 
-    if (!state.stable && pressedSamples >= kPressSamples) {
-      state.stable = true;
-      state.stableSinceMs = now;
-      pressed |= roleFor(i);
-    } else if (state.stable && pressedSamples <= kReleaseSamples) {
-      state.stable = false;
-      state.stableSinceMs = now;
+    if (!state.stable) {
+      // Accumulate net pressed time. Released samples cancel earlier evidence,
+      // so contact bounce and isolated noise spikes do not add up to a press.
+      int16_t score = state.score + (level ? step : -step);
+      if (score < 0) score = 0;
+      if (score > kPressMs) score = kPressMs;
+      state.score = score;
+
+      if (score >= kPressMs) {
+        state.stable = true;
+        state.score = 0;
+        state.stableSinceMs = now;
+        pressed |= roleFor(i);
+      }
+    } else {
+      // A pressed button is released after kReleaseMs of net released time.
+      // A stray pressed sample decays instead of queuing up, so noise cannot
+      // latch the button pressed and swallow every following press.
+      int16_t score = state.score + (level ? -step : step);
+      if (score < 0) score = 0;
+      if (score > kReleaseMs) score = kReleaseMs;
+      state.score = score;
+
+      if (score >= kReleaseMs) {
+        state.stable = false;
+        state.score = 0;
+        state.stableSinceMs = now;
+      }
     }
 
     if (state.stable) stableRoles |= roleFor(i);

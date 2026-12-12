@@ -46,7 +46,7 @@ constexpr uint32_t kWifiRetryIntervalMs = 60000;
 // Give a freshly established link a moment to settle (DHCP/DNS, radio
 // calibration) before the first SSH poll. Polling immediately after the
 // association made the first server fail.
-constexpr uint32_t kPollStartDelayMs = 1000;
+constexpr uint32_t kPollStartDelayMs = 3000;
 
 // Composition root: concrete implementations are chosen here and wired into
 // the domain services.
