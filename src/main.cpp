@@ -16,11 +16,13 @@
 #include "config/time_config.h"
 #include "domain/MonitorService.h"
 #include "domain/ServerRegistry.h"
+#include "domain/UpgradeCheckService.h"
 #include "domain/WorldTime.h"
 #include "infra/NvsServerStore.h"
 #include "infra/NvsWifiCredentialStore.h"
 #include "infra/PingProvider.h"
 #include "infra/SshMetricsProvider.h"
+#include "infra/SshUpgradeChecker.h"
 #include "infra/StatusLed.h"
 #include "presentation/ConsoleView.h"
 #include "presentation/TftDashboard.h"
@@ -54,11 +56,13 @@ NvsServerStore serverStore;
 NvsWifiCredentialStore wifiCredentials;
 ServerRegistry registry(serverStore);
 SshMetricsProvider metricsProvider;
+SshUpgradeChecker upgradeChecker;
+UpgradeCheckService upgradeService(upgradeChecker);
 PingProvider pingProvider;
 MonitorService monitor(registry, metricsProvider, pingProvider);
 ConsoleView consoleView;
 WebDashboard webDashboard(registry, monitor);
-TftDashboard tftDashboard(monitor, registry);
+TftDashboard tftDashboard(monitor, registry, upgradeService);
 StatusLed statusLed;
 
 // Filled from NVS in setup(); the compile-time values are the fallback for a
@@ -69,6 +73,13 @@ String wifiPassword = WIFI_PASSWORD;
 TaskHandle_t pollTaskHandle = nullptr;
 TaskHandle_t pingTaskHandle = nullptr;
 uint32_t lastWifiAttemptMs = 0;
+// Cumulative number of successful Wi-Fi connection establishments since boot.
+// The initial association counts as 1; each successful re-establishment after
+// a link drop or setup reconnect adds one. Failed attempts do not increment it,
+// and it is deliberately never reset.
+uint32_t wifiConnectionCount = 0;
+// Background association attempts during the current disconnected period, for
+// serial logging only.
 uint32_t wifiRetryCount = 0;
 // millis() before which the poll task must not start a cycle. 0 means "no
 // pending delay"; the poll task clears it once the deadline has passed.
@@ -121,8 +132,8 @@ void startTimeSync() {
 void beginWifiStation() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(WIFI_HOSTNAME);
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   lastWifiAttemptMs = millis();
 }
 
@@ -245,6 +256,8 @@ void connectWifiDuringBoot() {
     statusLed.setWifiConnecting(false);
     statusLed.update();
     consoleView.printWifiConnected(WiFi.localIP().toString());
+    ++wifiConnectionCount;
+    wifiRetryCount = 0;
     wifiWasConnected = true;
     pollNotBeforeMs = millis() + kPollStartDelayMs;
     startMdns();
@@ -269,8 +282,9 @@ void maintainWifi() {
       consoleView.printWifiConnected(WiFi.localIP().toString());
       startMdns();
       startTimeSync();
-      wifiWasConnected = true;
+      ++wifiConnectionCount;
       wifiRetryCount = 0;
+      wifiWasConnected = true;
       pollNotBeforeMs = millis() + kPollStartDelayMs;
       monitor.requestPoll();
       monitor.requestPing();
@@ -307,16 +321,24 @@ void maintainWifi() {
 }
 
 // Runs SSH polls on a dedicated task so the web UI stays responsive while a
-// remote host is slow or unreachable.
+// remote host is slow or unreachable. The same task also performs the
+// read-only upgrade check, because both operations need an SSH session and the
+// regular poller is kept idle while a check is running.
 void pollTask(void*) {
-  libssh_begin();
-
   for (;;) {
     // The link was just established: wait for it to settle before touching
     // SSH. The deadline is one-shot, so it is cleared once it has passed.
     if (pollNotBeforeMs != 0 &&
         static_cast<int32_t>(millis() - pollNotBeforeMs) >= 0) {
       pollNotBeforeMs = 0;
+    }
+
+    // A requested upgrade check owns this task until it finishes. The display
+    // task keeps running, so the progress screen stays responsive.
+    if (upgradeService.isBusy()) {
+      upgradeService.runPending();
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
     }
 
     // Do not start a new poll while the user is in the Wi-Fi setup screen: the
@@ -399,6 +421,7 @@ void setup() {
   Serial.println(F("Display: splash screen shown"));
 #endif
   tftDashboard.setFactoryResetHandler(performFactoryReset);
+  tftDashboard.setWifiConnectionCountProvider([]() { return wifiConnectionCount; });
 
   registry.begin();
   // Apply the persisted timezone before the clock is first rendered. NTP only
@@ -406,6 +429,11 @@ void setup() {
   WorldTime::setTimezone(registry.settings().timezone.c_str());
   monitor.begin();
   monitor.setListener(&consoleView);
+  upgradeService.begin();
+
+  // Both the metrics poller and the upgrade checker use libssh. Initialise it
+  // once before the poll task starts so the one-time crypto setup is not raced.
+  libssh_begin();
 
   consoleView.printConfiguration(registry.servers(), registry.settings(),
                                  registry.loadedFromStore());

@@ -160,7 +160,8 @@ expose the device on a trusted network.
 The firmware can drive a 2.4" 240x320 ILI9341 SPI module (TJCTM24024-SPI) as a
 local dashboard. It renders the same `MonitorService` snapshots as the web page:
 
-- Header: title plus the device IP (or `WiFi offline`).
+- Header: title, the device IP with the live Wi-Fi signal strength
+  (`192.168.1.50 -67 dBm`), or `WiFi offline`.
 - Four server cards per page: name with `host:port` in brackets, ping state and
   RTT (`OK 12ms` / `DOWN`), the rolling one hour average RTT in round brackets
   (`OK 12ms (14ms)`), state chip (`OK` / `ERROR` / `WAIT`), and
@@ -201,8 +202,38 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   consecutive failure count and last error) and the number of active TCP
   sessions reported by `ss`. A bottom action row offers **Back**, **Log** and
   **Service**; **Back** is selected by default and closes the view, **Log**
-  opens the SSH poll history, and **Service** is a placeholder. Opened from
-  Selection mode with button C.
+  opens the SSH poll history, and **Service** opens the per-server service menu.
+  Opened from Selection mode with button C.
+
+### Service menu and upgrade check
+
+The **Service** action on the detail screen opens a small menu with **Back** and
+**Check for upgrades**. **Back** returns to the server detail screen. **Check
+for upgrades** opens a confirmation dialog; **Cancel** is selected by default
+and **Proceed** starts the check.
+
+The check is read-only and currently implemented for APT only. It runs on the
+shared SSH task using the same login credentials as the metrics poller, feeds
+the saved password to `sudo -S` over the SSH channel's stdin, and executes:
+
+```sh
+sudo -S -p '' sh -c '
+out=$(LC_ALL=C apt-get update -qq 2>&1) || { rc=$?; printf "%s\n" "$out" | tail -n 3; exit $rc; }
+list=$(LC_ALL=C apt list --upgradable 2>/dev/null) || exit $?
+echo "VPSPANEL_COUNT=$(printf "%s\n" "$list" | grep -c /)"
+echo "VPSPANEL_LINUX=$(printf "%s\n" "$list" | grep -Ec "^linux-(image|generic)")"
+exit 0
+' 2>&1
+```
+
+The device only receives the package count and a flag for an upgradable
+`linux-image-*` / `linux-generic` package, not the full list. The result screen
+shows the number of packages waiting for an upgrade and whether the Linux image
+is among them. **No packages are installed or upgraded.** The check can take a
+minute or two; the progress screen stays responsive while it runs and the
+regular SSH poll is skipped until it finishes. Failures (bad sudo password,
+missing APT, lock held by another package manager, network error) are shown on
+the result screen.
 
 ### Poll log
 
@@ -230,17 +261,20 @@ strapping pin that must stay high during boot when its button is released.
 
 | Button | ESP32-C3 | Function                                                     |
 | ------ | -------- | ------------------------------------------------------------ |
-| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; detail screen: previous action; setup screen: previous key; system menu/settings: previous item (settings edit: decrease value) |
-| B      | GPIO 1   | Enter Selection mode / open details / activate the selected detail action / press setup key / activate menu item / select or save a setting |
-| C      | GPIO 2   | Selection mode: next card; detail screen: next action; setup screen: next key; system menu/settings: next item (settings edit: increase value) |
+| A      | GPIO 0   | Boot splash: open Wi-Fi setup; Selection mode: previous card; detail screen: previous action; setup screen: previous key; system/service menu or dialog/settings: previous item (settings edit: decrease value) |
+| B      | GPIO 1   | Enter Selection mode / open details / activate the selected detail or service action / press setup key / activate menu item or dialog button / dismiss an upgrade result / select or save a setting |
+| C      | GPIO 2   | Selection mode: next card; detail screen: next action; setup screen: next key; system/service menu or dialog/settings: next item (settings edit: increase value) |
 | common | GND      |                                                              |
 
 Pressing **A+B** together (within about 100 ms) on the dashboard or detail
 screen opens the system menu. Its items are **Back**, **Info**, **Settings**,
 **Poll now**, **Reboot** and **Factory reset**. **Back** returns to the
 dashboard, **Info** opens a system information screen (free RAM, free flash,
-PSRAM, chip temperature, uptime, SSID, MAC, IP address and build date; B returns
-to the menu), and **Settings** opens the on-device settings screen described
+PSRAM, chip temperature, uptime, SSID, MAC, IP address, current Wi-Fi signal in
+dBm, the cumulative number of successful Wi-Fi connections since boot (the
+initial association counts as 1; reconnects add one each) and the build date; B
+returns to the menu), and **Settings** opens the on-device settings screen
+described
 below. **Poll now** closes the menu and starts an SSH poll immediately, and
 **Reboot** restarts the board. **Factory reset** opens a confirmation dialog
 (Cancel is selected by default). Confirming clears the server list and all
@@ -452,11 +486,15 @@ src/
 │   ├── ServerRegistry.{h,cpp}   thread-safe server list + settings CRUD
 │   ├── IMetricsProvider.h       SSH metrics transport port (interface)
 │   ├── IPingProvider.h          ICMP ping transport port (interface)
+│   ├── IUpgradeChecker.h        read-only upgrade-check transport port
+│   ├── UpgradeCheck.h           upgrade-check result value type
+│   ├── UpgradeCheckService.{h,cpp}  one-at-a-time upgrade-check scheduler
 │   └── MonitorService.{h,cpp}   scheduling, polling, latest results
 ├── infra/                       concrete adapters for the outside world
 │   ├── NvsServerStore.{h,cpp}   JSON config in the NVS flash partition
 │   ├── NvsWifiCredentialStore.{h,cpp}  Wi-Fi credentials in NVS
 │   ├── SshMetricsProvider.{h,cpp}  LibSSH-ESP32 implementation
+│   ├── SshUpgradeChecker.{h,cpp}  APT check over SSH/sudo
 │   ├── PingProvider.{h,cpp}     lwIP ICMP echo implementation
 │   ├── ButtonInput.{h,cpp}      debounced A/B/C button presses
 │   └── StatusLed.{h,cpp}        built-in LED: Wi-Fi + polling feedback
@@ -485,8 +523,10 @@ different presentation (MQTT, display, etc.) only needs to observe
 
 - **Loop task** — runs the web server and Wi-Fi supervision. `SET_LOOP_TASK_STACK_SIZE`
   is set to 16 KB.
-- **SSH polling task** — dedicated 40 KB stack for libssh/mbedTLS. It calls
-  `libssh_begin()` once and then polls when `MonitorService::pollDue()` says so.
+- **SSH polling task** — dedicated 40 KB stack for libssh/mbedTLS. It polls
+  when `MonitorService::pollDue()` says so and also runs a requested service
+  upgrade check. `libssh_begin()` is called once from `setup()` before the task
+  starts.
 - **Ping task** — separate 8 KB task that calls `MonitorService::pingAll()` when
   `pingDue()` says so. It never waits for SSH, so reachability and RTT keep
   updating while an SSH poll is blocked on a slow host.

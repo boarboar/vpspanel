@@ -8,6 +8,8 @@
 #include "config/display_config.h"
 #include "domain/MonitorService.h"
 #include "domain/ServerRegistry.h"
+#include "domain/UpgradeCheck.h"
+#include "domain/UpgradeCheckService.h"
 #include "presentation/WifiSetupDialog.h"
 
 #if VPSPANEL_HAS_DISPLAY
@@ -32,7 +34,8 @@
 // On the boot splash, A opens the Wi-Fi setup dialog instead.
 class TftDashboard {
  public:
-  TftDashboard(MonitorService& monitor, ServerRegistry& registry);
+  TftDashboard(MonitorService& monitor, ServerRegistry& registry,
+               UpgradeCheckService& upgradeService);
 
   // Initialise the panel and show the splash screen. Called from setup()
   // before the Wi-Fi connection is attempted, so the display is never blank
@@ -64,10 +67,18 @@ class TftDashboard {
     factoryResetHandler_ = handler;
   }
 
+  // Supplies the cumulative number of successful Wi-Fi connection
+  // establishments since boot (the initial association counts as 1) for the
+  // system info screen. The firmware owns the counter; the display reads it.
+  using WifiConnectionCountProvider = uint32_t (*)();
+  void setWifiConnectionCountProvider(WifiConnectionCountProvider provider) {
+    wifiConnectionCountProvider_ = provider;
+  }
+
  private:
 #if VPSPANEL_HAS_DISPLAY
   static constexpr size_t kServersPerPage = 4;
-  static constexpr size_t kSystemInfoRows = 9;
+  static constexpr size_t kSystemInfoRows = 11;
 
   enum class View : uint8_t {
     Splash,
@@ -75,6 +86,10 @@ class TftDashboard {
     Dashboard,
     Detail,
     Log,
+    ServiceMenu,
+    UpgradeConfirm,
+    UpgradeChecking,
+    UpgradeResult,
     SystemMenu,
     SystemInfo,
     Settings,
@@ -201,6 +216,29 @@ class TftDashboard {
   void renderLog();
   void scrollLog(int delta);
 
+  // Service menu, opened from the detail screen's Service action. It contains
+  // Back and Check for upgrades. The latter opens a confirmation dialog,
+  // starts an asynchronous read-only APT check and shows the result.
+  void openServiceMenu();
+  void closeServiceMenu();
+  void moveServiceMenu(int delta);
+  void activateServiceMenu();
+  void drawServiceMenu();
+  void drawServiceMenuRow(uint8_t index);
+
+  void openUpgradeConfirm();
+  void closeUpgradeConfirm();
+  void moveUpgradeConfirm(int delta);
+  void activateUpgradeConfirm();
+  void drawUpgradeConfirm();
+  void drawUpgradeConfirmButton(uint8_t index, bool selected);
+
+  void startUpgradeCheck();
+  void drawUpgradeProgressFrame();
+  void renderUpgradeProgress(uint32_t now);
+  void drawUpgradeResult();
+  void closeUpgradeResult();
+
   void openSystemMenu();
   void closeSystemMenu(uint32_t now);
   void moveSystemMenu(int delta);
@@ -276,6 +314,24 @@ class TftDashboard {
   size_t logLineCount_ = 0;   // wrapped lines across all entries
   uint32_t logCycleSeenMs_ = 0;
 
+  // Service menu and upgrade-check state. The check itself runs on the shared
+  // poll task; the display task only starts it and polls for the result.
+  uint8_t serviceSelection_ = 0;
+  uint8_t serviceDrawnSelection_ = 0;
+  bool serviceFrameDrawn_ = false;
+  String serviceServerName_;
+
+  uint8_t upgradeDialogSelection_ = 0;
+  uint8_t upgradeDialogDrawnSelection_ = 0;
+  bool upgradeDialogDrawn_ = false;
+
+  bool upgradeProgressFrameDrawn_ = false;
+  uint32_t upgradeProgressStartedMs_ = 0;
+  uint32_t upgradeProgressDrawnMs_ = 0;
+
+  bool upgradeResultDrawn_ = false;
+  UpgradeCheckResult upgradeResult_;
+
   // System menu state. The menu is redrawn only when its selection changes.
   uint8_t menuSelection_ = 0;
   uint8_t menuDrawnSelection_ = 0;
@@ -312,9 +368,11 @@ class TftDashboard {
 
   MonitorService& monitor_;
   ServerRegistry& registry_;
+  UpgradeCheckService& upgradeService_;
 
   WifiSetupDialog setupDialog_;
   FactoryResetHandler factoryResetHandler_ = nullptr;
+  WifiConnectionCountProvider wifiConnectionCountProvider_ = nullptr;
 
   bool initialized_ = false;
   bool hasRendered_ = false;

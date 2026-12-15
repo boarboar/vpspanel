@@ -215,19 +215,67 @@ static_assert(kResetWarningY + 2 * kResetWarningStep + 16 <= kResetButtonY,
 static_assert(kResetButtonY + kResetButtonH <= kResetDialogY + kResetDialogH,
               "factory-reset buttons must fit inside the dialog");
 
+// Service menu: the same one-row-per-item layout as the system menu, with only
+// two entries today.
+constexpr int kServiceHeaderH = 28;
+constexpr int kServiceX = 10;
+constexpr int kServiceW = kScreenW - 20;
+constexpr int kServiceFirstY = 38;
+constexpr int kServiceRowH = 28;
+constexpr int kServiceGap = 6;
+constexpr int kServiceFooterY = 218;
+
+constexpr uint8_t kServiceBack = 0;
+constexpr uint8_t kServiceCheck = 1;
+constexpr uint8_t kServiceItemCount = 2;
+const char* const kServiceLabels[kServiceItemCount] = {"Back",
+                                                       "Check for upgrades"};
+
+static_assert(kServiceFirstY + (kServiceItemCount - 1) * (kServiceRowH + kServiceGap) +
+                      kServiceRowH <= kServiceFooterY - 10,
+              "service menu items must fit above the footer");
+
+// Upgrade-check confirmation dialog, drawn over the service menu. The warning
+// is word-wrapped manually because it is longer than the factory-reset text.
+constexpr int kUpgradeDialogX = 12;
+constexpr int kUpgradeDialogY = 28;
+constexpr int kUpgradeDialogW = kScreenW - 24;
+constexpr int kUpgradeDialogH = 184;
+constexpr int kUpgradeDialogPad = 12;
+constexpr int kUpgradeTitleY = kUpgradeDialogY + 10;
+constexpr int kUpgradeWarningY = kUpgradeDialogY + 38;
+constexpr int kUpgradeWarningStep = 11;
+constexpr int kUpgradeNoteY = kUpgradeWarningY + 4 * kUpgradeWarningStep + 7;
+constexpr int kUpgradeButtonY = kUpgradeDialogY + kUpgradeDialogH - 38;
+constexpr int kUpgradeButtonH = 28;
+constexpr int kUpgradeButtonGap = 10;
+constexpr int kUpgradeButtonW =
+    (kUpgradeDialogW - 2 * kUpgradeDialogPad - kUpgradeButtonGap) / 2;
+
+constexpr uint8_t kUpgradeCancel = 0;
+constexpr uint8_t kUpgradeProceed = 1;
+constexpr uint8_t kUpgradeButtonCount = 2;
+const char* const kUpgradeButtonLabels[kUpgradeButtonCount] = {"Cancel",
+                                                               "Proceed"};
+
+static_assert(kUpgradeNoteY + 10 <= kUpgradeButtonY,
+              "upgrade warning and note must fit above the buttons");
+static_assert(kUpgradeButtonY + kUpgradeButtonH <= kUpgradeDialogY + kUpgradeDialogH,
+              "upgrade buttons must fit inside the dialog");
+
 // System info screen: a label/value row per metric, with the back hint in the
-// footer. Nine rows fit between the header and the footer; the tighter row
+// footer. Eleven rows fit between the header and the footer; the tighter row
 // step keeps them on screen without moving to two columns.
 constexpr int kInfoHeaderH = 28;
 constexpr int kInfoRowX = 10;
 constexpr int kInfoRowW = kScreenW - 20;
 constexpr int kInfoFirstY = 30;
-constexpr int kInfoRowH = 18;
-constexpr int kInfoRowStep = 21;
+constexpr int kInfoRowH = 16;
+constexpr int kInfoRowStep = 17;
 constexpr int kInfoLabelW = 96;
 constexpr int kInfoFooterY = 220;
 
-static_assert(kInfoFirstY + (9 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
+static_assert(kInfoFirstY + (11 - 1) * kInfoRowStep + kInfoRowH <= kInfoFooterY,
               "system info rows must fit above the footer");
 
 // Settings screen layout: one label/value row per setting, plus a Back row.
@@ -529,6 +577,13 @@ String formatClockTime(uint32_t epochSec) {
 
 String formatClockTime() { return formatClockTime(WorldTime::now()); }
 
+// Current Wi-Fi signal strength. WiFi.RSSI() is only meaningful while the
+// station is associated, so show a placeholder instead of a stale reading.
+String formatWifiSignal() {
+  if (WiFi.status() != WL_CONNECTED) return "n/a";
+  return String(WiFi.RSSI()) + " dBm";
+}
+
 // __DATE__ is "Mmm dd yyyy" with the day space-padded ("Dec  7 2026"). Collapse
 // the padding so the value fits comfortably next to its label.
 String formatBuildDate() {
@@ -733,8 +788,13 @@ void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int perc
 
 }  // namespace
 
-TftDashboard::TftDashboard(MonitorService& monitor, ServerRegistry& registry)
-    : tft_(), monitor_(monitor), registry_(registry), setupDialog_(tft_) {}
+TftDashboard::TftDashboard(MonitorService& monitor, ServerRegistry& registry,
+                           UpgradeCheckService& upgradeService)
+    : tft_(),
+      monitor_(monitor),
+      registry_(registry),
+      upgradeService_(upgradeService),
+      setupDialog_(tft_) {}
 
 void TftDashboard::begin(const String& wifiSsid, const String& wifiPassword) {
   tft_.init();
@@ -800,6 +860,76 @@ void TftDashboard::update() {
       drawFactoryResetButton(factoryResetDrawnSelection_, false);
       drawFactoryResetButton(factoryResetSelection_, true);
       factoryResetDrawnSelection_ = factoryResetSelection_;
+    }
+    return;
+  }
+
+  // Service menu, opened from a server's detail screen. It reuses the system
+  // menu row style but keeps its own state so Back returns to Detail.
+  if (view_ == View::ServiceMenu) {
+    if (!serviceFrameDrawn_) {
+      drawServiceMenu();
+      serviceFrameDrawn_ = true;
+      serviceDrawnSelection_ = serviceSelection_;
+    } else if (serviceSelection_ != serviceDrawnSelection_) {
+      drawServiceMenuRow(serviceDrawnSelection_);
+      drawServiceMenuRow(serviceSelection_);
+      serviceDrawnSelection_ = serviceSelection_;
+    }
+    return;
+  }
+
+  // The upgrade warning is a modal over the service menu.
+  if (view_ == View::UpgradeConfirm) {
+    if (!serviceFrameDrawn_) {
+      drawServiceMenu();
+      serviceFrameDrawn_ = true;
+      serviceDrawnSelection_ = serviceSelection_;
+    }
+
+    if (!upgradeDialogDrawn_) {
+      drawUpgradeConfirm();
+      upgradeDialogDrawn_ = true;
+      upgradeDialogDrawnSelection_ = upgradeDialogSelection_;
+    } else if (upgradeDialogSelection_ != upgradeDialogDrawnSelection_) {
+      drawUpgradeConfirmButton(upgradeDialogDrawnSelection_, false);
+      drawUpgradeConfirmButton(upgradeDialogSelection_, true);
+      upgradeDialogDrawnSelection_ = upgradeDialogSelection_;
+    }
+    return;
+  }
+
+  // The check runs on the shared SSH task. Animate the elapsed time while it
+  // is pending, then switch to the one-shot result screen.
+  if (view_ == View::UpgradeChecking) {
+    UpgradeCheckResult result;
+    if (!upgradeService_.takeResult(result)) {
+      if (!upgradeProgressFrameDrawn_) {
+        drawUpgradeProgressFrame();
+        upgradeProgressFrameDrawn_ = true;
+        upgradeProgressDrawnMs_ = 0;
+      }
+      if ((now - upgradeProgressDrawnMs_) >= 500) {
+        renderUpgradeProgress(now);
+        upgradeProgressDrawnMs_ = now;
+      }
+      return;
+    }
+
+    upgradeResult_ = result;
+    view_ = View::UpgradeResult;
+    upgradeResultDrawn_ = false;
+    Serial.printf("Service: upgrade check finished (%s, %lu packages, linux=%s)\n",
+                  upgradeResult_.status == UpgradeCheckResult::Status::Ok ? "ok"
+                                                                         : "failed",
+                  static_cast<unsigned long>(upgradeResult_.packageCount),
+                  upgradeResult_.linuxImage ? "yes" : "no");
+  }
+
+  if (view_ == View::UpgradeResult) {
+    if (!upgradeResultDrawn_) {
+      drawUpgradeResult();
+      upgradeResultDrawn_ = true;
     }
     return;
   }
@@ -1080,9 +1210,16 @@ void TftDashboard::updateHeader() {
   const String ip = WiFi.localIP().toString();
   const bool online = WiFi.status() == WL_CONNECTED && ip != "0.0.0.0";
 
+  // The right-hand header field carries the address and, while associated, the
+  // live signal strength so link problems are visible without opening a menu.
+  const String status =
+      online ? (ip + " " + formatWifiSignal()) : String("WiFi offline");
+
   drawField(headerTime_, formatClockTime(), 104, 4, 2, kText, kScreenW - 148);
-  drawRightField(headerRight_, online ? ip : String("WiFi offline"), kScreenW - 8, 8,
-                 kScreenW - 148, 140, 1, online ? kMuted : kErr);
+  // The clock ends near x=158, so the right field has the remaining 152 px and
+  // can hold the longest IPv4 address plus a "-100 dBm" reading.
+  drawRightField(headerRight_, status, kScreenW - 8, 8, kScreenW - 160, 152, 1,
+                 online ? kMuted : kErr);
 }
 
 void TftDashboard::updateFooter(size_t pages) {
@@ -1384,6 +1521,32 @@ void TftDashboard::handleButtons(uint32_t now) {
     return;
   }
 
+  if (view_ == View::ServiceMenu) {
+    // Same role mapping as the system menu: A/C move and B (logical C)
+    // activates the highlighted action.
+    if (pressed & ButtonInput::kButtonA) moveServiceMenu(-1);
+    if (pressed & ButtonInput::kButtonB) moveServiceMenu(1);
+    if (pressed & ButtonInput::kButtonC) activateServiceMenu();
+    return;
+  }
+
+  if (view_ == View::UpgradeConfirm) {
+    if (pressed & ButtonInput::kButtonA) moveUpgradeConfirm(-1);
+    if (pressed & ButtonInput::kButtonB) moveUpgradeConfirm(1);
+    if (pressed & ButtonInput::kButtonC) activateUpgradeConfirm();
+    return;
+  }
+
+  if (view_ == View::UpgradeChecking) {
+    // The check is already running; ignore presses until it completes.
+    return;
+  }
+
+  if (view_ == View::UpgradeResult) {
+    if (pressed & ButtonInput::kButtonC) closeUpgradeResult();
+    return;
+  }
+
   if (view_ == View::SystemMenu) {
     // Physical A/C move, physical B activates (the same role mapping as the
     // dashboard and the Wi-Fi setup keyboard).
@@ -1455,7 +1618,7 @@ void TftDashboard::handleButtons(uint32_t now) {
   if (view_ == View::Detail) {
     // Same roles as the system menu: A/C move the highlighted action and B
     // activates it. Back closes the screen, Log opens the poll history and
-    // Service is a placeholder.
+    // Service opens the per-server service menu.
     if (pressed & ButtonInput::kButtonA) moveDetailButton(-1);
     if (pressed & ButtonInput::kButtonB) moveDetailButton(1);
     if (pressed & ButtonInput::kButtonC) activateDetailButton(now);
@@ -1631,8 +1794,8 @@ void TftDashboard::closeSystemInfo() {
 
 void TftDashboard::drawSystemInfoFrame() {
   static const char* const kLabels[kSystemInfoRows] = {
-      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp", "Uptime",
-      "SSID",     "WiFi MAC",   "IP address", "Build date"};
+      "Free RAM", "Free Flash", "Free PSRAM", "Chip temp",  "Uptime",      "SSID",
+      "WiFi MAC", "IP address", "WiFi signal", "Connections", "Build date"};
 
   tft_.fillScreen(kPanel);
   tft_.fillRect(0, 0, kScreenW, kInfoHeaderH, kBg);
@@ -1646,7 +1809,7 @@ void TftDashboard::drawSystemInfoFrame() {
 
     tft_.setTextDatum(TL_DATUM);
     tft_.setTextColor(kMuted, kPanel);
-    tft_.drawString(kLabels[i], kInfoRowX, y + 6, 1);
+    tft_.drawString(kLabels[i], kInfoRowX, y + 4, 1);
 
     tft_.drawFastHLine(kInfoRowX, y + kInfoRowH, kInfoRowW, kLine);
   }
@@ -1668,12 +1831,16 @@ void TftDashboard::renderSystemInfo() {
   values[5] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "not connected";
   values[6] = WiFi.macAddress();
   values[7] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "-";
-  values[8] = formatBuildDate();
+  values[8] = formatWifiSignal();
+  values[9] = wifiConnectionCountProvider_ != nullptr
+                  ? String(wifiConnectionCountProvider_())
+                  : String("-");
+  values[10] = formatBuildDate();
 
   for (size_t i = 0; i < kSystemInfoRows; ++i) {
     const int y = kInfoFirstY + static_cast<int>(i) * kInfoRowStep;
     drawField(infoValues_[i], ellipsize(tft_, values[i], 2, kScreenW - 20 - kInfoLabelW),
-              kInfoRowX + kInfoLabelW, y + 2, 2, kText, kScreenW - 10);
+              kInfoRowX + kInfoLabelW, y, 2, kText, kScreenW - 10);
   }
 }
 
@@ -2049,8 +2216,9 @@ void TftDashboard::activateDetailButton(uint32_t now) {
       openLog();
       break;
     case kDetailButtonService:
+      openServiceMenu();
+      break;
     default:
-      // Reserved for service actions.
       break;
   }
 }
@@ -2391,6 +2559,301 @@ void TftDashboard::scrollLog(int delta) {
   renderLog();
 }
 
+void TftDashboard::openServiceMenu() {
+  if (detailId_.length() == 0) return;
+
+  ServerConfig server;
+  if (registry_.find(detailId_, server)) {
+    serviceServerName_ = server.displayName();
+  } else {
+    serviceServerName_ = detailId_;
+  }
+
+  view_ = View::ServiceMenu;
+  serviceSelection_ = kServiceBack;
+  serviceDrawnSelection_ = kServiceBack;
+  serviceFrameDrawn_ = false;
+  upgradeDialogDrawn_ = false;
+  upgradeProgressFrameDrawn_ = false;
+  upgradeResultDrawn_ = false;
+  upgradeResult_ = UpgradeCheckResult{};
+  Serial.println(F("Service: menu opened"));
+}
+
+void TftDashboard::closeServiceMenu() {
+  view_ = View::Detail;
+  resetDetail();
+  serviceFrameDrawn_ = false;
+  lastPageMs_ = millis();
+  Serial.println(F("Service: menu closed"));
+}
+
+void TftDashboard::moveServiceMenu(int delta) {
+  int next = static_cast<int>(serviceSelection_) + delta;
+  if (next < 0) next = kServiceItemCount - 1;
+  if (next >= kServiceItemCount) next = 0;
+  serviceSelection_ = static_cast<uint8_t>(next);
+}
+
+void TftDashboard::activateServiceMenu() {
+  switch (serviceSelection_) {
+    case kServiceBack:
+      closeServiceMenu();
+      break;
+    case kServiceCheck:
+      openUpgradeConfirm();
+      break;
+    default:
+      break;
+  }
+}
+
+void TftDashboard::drawServiceMenu() {
+  tft_.fillScreen(kPanel);
+  tft_.fillRect(0, 0, kScreenW, kServiceHeaderH, kBg);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kBg);
+  tft_.drawString("SERVICE", 8, 5, 2);
+
+  tft_.setTextDatum(TR_DATUM);
+  tft_.setTextColor(kMuted, kBg);
+  tft_.drawString(ellipsize(tft_, serviceServerName_, 1, 190), kScreenW - 8, 8, 1);
+
+  for (uint8_t i = 0; i < kServiceItemCount; ++i) drawServiceMenuRow(i);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kMuted, kPanel);
+  tft_.drawString("A/C: move   B: select", kServiceX, kServiceFooterY, 1);
+}
+
+void TftDashboard::drawServiceMenuRow(uint8_t index) {
+  const int y = kServiceFirstY +
+                static_cast<int>(index) * (kServiceRowH + kServiceGap);
+  const bool selected = index == serviceSelection_;
+  const uint16_t background = selected ? kPanel2 : kPanel;
+
+  tft_.fillRoundRect(kServiceX, y, kServiceW, kServiceRowH, 6, background);
+  tft_.drawRoundRect(kServiceX, y, kServiceW, kServiceRowH, 6,
+                     selected ? kSelected : kLine);
+
+  if (selected) {
+    tft_.fillRect(kServiceX + 6, y + 8, 4, kServiceRowH - 16, kSelected);
+  }
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(selected ? kSelected : kText, background);
+  tft_.drawString(kServiceLabels[index], kServiceX + 16, y + 8, 2);
+}
+
+void TftDashboard::openUpgradeConfirm() {
+  view_ = View::UpgradeConfirm;
+  upgradeDialogSelection_ = kUpgradeCancel;
+  upgradeDialogDrawnSelection_ = kUpgradeCancel;
+  upgradeDialogDrawn_ = false;
+  Serial.println(F("Service: upgrade confirmation opened"));
+}
+
+void TftDashboard::closeUpgradeConfirm() {
+  view_ = View::ServiceMenu;
+  // The dialog overwrote part of the menu, so repaint it in full.
+  serviceFrameDrawn_ = false;
+  upgradeDialogDrawn_ = false;
+  Serial.println(F("Service: upgrade confirmation cancelled"));
+}
+
+void TftDashboard::moveUpgradeConfirm(int delta) {
+  int next = static_cast<int>(upgradeDialogSelection_) + delta;
+  if (next < 0) next = kUpgradeButtonCount - 1;
+  if (next >= kUpgradeButtonCount) next = 0;
+  upgradeDialogSelection_ = static_cast<uint8_t>(next);
+}
+
+void TftDashboard::activateUpgradeConfirm() {
+  if (upgradeDialogSelection_ == kUpgradeCancel) {
+    closeUpgradeConfirm();
+    return;
+  }
+  startUpgradeCheck();
+}
+
+void TftDashboard::startUpgradeCheck() {
+  ServerConfig server;
+  if (!registry_.find(detailId_, server)) {
+    upgradeResult_ = UpgradeCheckResult{};
+    upgradeResult_.status = UpgradeCheckResult::Status::Error;
+    upgradeResult_.error = "Server is no longer configured";
+    view_ = View::UpgradeResult;
+    upgradeResultDrawn_ = false;
+    return;
+  }
+
+  serviceServerName_ = server.displayName();
+  const bool accepted =
+      upgradeService_.request(server, registry_.settings().sshTimeoutSec);
+  if (!accepted) {
+    upgradeResult_ = UpgradeCheckResult{};
+    upgradeResult_.status = UpgradeCheckResult::Status::Error;
+    upgradeResult_.error = "An upgrade check is already running";
+    view_ = View::UpgradeResult;
+    upgradeResultDrawn_ = false;
+    return;
+  }
+
+  view_ = View::UpgradeChecking;
+  upgradeProgressFrameDrawn_ = false;
+  upgradeProgressStartedMs_ = millis();
+  upgradeProgressDrawnMs_ = 0;
+  Serial.printf("Service: checking upgrades for %s\n", server.displayName().c_str());
+}
+
+void TftDashboard::drawUpgradeConfirm() {
+  // Offset shadow, then the dialog itself.
+  tft_.fillRoundRect(kUpgradeDialogX + 4, kUpgradeDialogY + 4, kUpgradeDialogW,
+                     kUpgradeDialogH, 10, kBg);
+  tft_.fillRoundRect(kUpgradeDialogX, kUpgradeDialogY, kUpgradeDialogW,
+                     kUpgradeDialogH, 10, kPanel2);
+  tft_.drawRoundRect(kUpgradeDialogX, kUpgradeDialogY, kUpgradeDialogW,
+                     kUpgradeDialogH, 10, kAccent);
+
+  const int textX = kUpgradeDialogX + kUpgradeDialogPad;
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kPanel2);
+  tft_.drawString("CHECK FOR UPGRADES", textX, kUpgradeTitleY, 2);
+
+  // Wrapped by hand so the fixed layout stays predictable. Each line stays
+  // inside the dialog once drawn with font 1.
+  static const char* const kLines[] = {
+      "This function is implemented for",
+      "apt pkg manager only. It's",
+      "assumed that this user is",
+      "sudoer. It will take time.",
+  };
+  tft_.setTextColor(kText, kPanel2);
+  for (uint8_t i = 0; i < 4; ++i) {
+    tft_.drawString(kLines[i], textX, kUpgradeWarningY + i * kUpgradeWarningStep, 1);
+  }
+
+  tft_.setTextColor(kMuted, kPanel2);
+  tft_.drawString("No packages will be upgraded.", textX, kUpgradeNoteY, 1);
+
+  for (uint8_t i = 0; i < kUpgradeButtonCount; ++i) {
+    drawUpgradeConfirmButton(i, i == upgradeDialogSelection_);
+  }
+}
+
+void TftDashboard::drawUpgradeConfirmButton(uint8_t index, bool selected) {
+  const int x = kUpgradeDialogX + kUpgradeDialogPad +
+                static_cast<int>(index) * (kUpgradeButtonW + kUpgradeButtonGap);
+  const uint16_t background = selected ? kPanel : kBg;
+  const uint16_t border = selected ? kSelected : kLine;
+  const uint16_t labelColor =
+      selected ? kSelected : (index == kUpgradeProceed ? kAccent : kText);
+
+  tft_.fillRoundRect(x, kUpgradeButtonY, kUpgradeButtonW, kUpgradeButtonH, 6,
+                     background);
+  tft_.drawRoundRect(x, kUpgradeButtonY, kUpgradeButtonW, kUpgradeButtonH, 6,
+                     border);
+
+  tft_.setTextDatum(MC_DATUM);
+  tft_.setTextColor(labelColor, background);
+  tft_.drawString(kUpgradeButtonLabels[index], x + kUpgradeButtonW / 2,
+                  kUpgradeButtonY + kUpgradeButtonH / 2, 2);
+  tft_.setTextDatum(TL_DATUM);
+}
+
+void TftDashboard::drawUpgradeProgressFrame() {
+  tft_.fillScreen(kPanel);
+  tft_.fillRect(0, 0, kScreenW, kServiceHeaderH, kBg);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kBg);
+  tft_.drawString("UPGRADE CHECK", 8, 5, 2);
+
+  tft_.setTextDatum(TR_DATUM);
+  tft_.setTextColor(kMuted, kBg);
+  tft_.drawString(ellipsize(tft_, serviceServerName_, 1, 120), kScreenW - 8, 8, 1);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kText, kPanel);
+  tft_.drawString("Running apt update...", 10, 72, 2);
+  tft_.setTextColor(kMuted, kPanel);
+  tft_.drawString("This can take a minute or two.", 10, 104, 1);
+  tft_.drawString("No packages will be upgraded.", 10, 120, 1);
+}
+
+void TftDashboard::renderUpgradeProgress(uint32_t now) {
+  const uint32_t elapsed = now - upgradeProgressStartedMs_;
+  String text = "Working";
+  const uint8_t dots = static_cast<uint8_t>((elapsed / 400) % 4);
+  for (uint8_t i = 0; i < dots; ++i) text += ".";
+  text += "  " + String(static_cast<unsigned long>(elapsed / 1000)) + " s";
+
+  tft_.fillRect(0, 158, kScreenW, 16, kPanel);
+  tft_.setTextDatum(MC_DATUM);
+  tft_.setTextColor(kAccent, kPanel);
+  tft_.drawString(text, kScreenW / 2, 166, 1);
+  tft_.setTextDatum(TL_DATUM);
+}
+
+void TftDashboard::drawUpgradeResult() {
+  tft_.fillScreen(kPanel);
+  tft_.fillRect(0, 0, kScreenW, kServiceHeaderH, kBg);
+
+  tft_.setTextDatum(TL_DATUM);
+  tft_.setTextColor(kAccent, kBg);
+  tft_.drawString("UPGRADE CHECK", 8, 5, 2);
+
+  tft_.setTextDatum(TR_DATUM);
+  tft_.setTextColor(kMuted, kBg);
+  tft_.drawString(ellipsize(tft_, serviceServerName_, 1, 120), kScreenW - 8, 8, 1);
+
+  tft_.setTextDatum(TL_DATUM);
+
+  if (upgradeResult_.status != UpgradeCheckResult::Status::Ok) {
+    tft_.setTextColor(kErr, kPanel);
+    tft_.drawString("Check failed", 10, 54, 2);
+
+    const String message = upgradeResult_.error.length() > 0
+                               ? upgradeResult_.error
+                               : String("Unknown error");
+    drawWrapped(tft_, message, 10, 82, kScreenW - 10, 10, kErr, kPanel);
+  } else if (upgradeResult_.packageCount == 0) {
+    tft_.setTextColor(kOk, kPanel);
+    tft_.drawString("Everything is up to date", 10, 64, 2);
+    tft_.setTextColor(kMuted, kPanel);
+    tft_.drawString("No packages waiting for an upgrade.", 10, 96, 1);
+    tft_.drawString("No packages were upgraded.", 10, 112, 1);
+  } else {
+    const bool one = upgradeResult_.packageCount == 1;
+    tft_.setTextColor(kText, kPanel);
+    tft_.drawString(String(static_cast<unsigned long>(upgradeResult_.packageCount)) +
+                        (one ? " package can" : " packages can"),
+                    10, 52, 2);
+    tft_.drawString("be upgraded.", 10, 72, 2);
+
+    tft_.setTextColor(upgradeResult_.linuxImage ? kWarn : kMuted, kPanel);
+    tft_.drawString(upgradeResult_.linuxImage ? "Linux image: YES"
+                                              : "Linux image: no",
+                    10, 106, 2);
+
+    tft_.setTextColor(kMuted, kPanel);
+    tft_.drawString("No packages were upgraded.", 10, 140, 1);
+  }
+
+  tft_.setTextColor(kMuted, kPanel);
+  tft_.drawString("B: back", 10, kServiceFooterY, 1);
+}
+
+void TftDashboard::closeUpgradeResult() {
+  view_ = View::ServiceMenu;
+  // The result screen overwrote the menu, so repaint it in full.
+  serviceFrameDrawn_ = false;
+  upgradeResultDrawn_ = false;
+  Serial.println(F("Service: result closed"));
+}
+
 void TftDashboard::drawFactoryResetConfirm() {
   // A small offset shadow lifts the dialog off the menu underneath.
   tft_.fillRoundRect(kResetDialogX + 4, kResetDialogY + 4, kResetDialogW,
@@ -2472,8 +2935,9 @@ void TftDashboard::drawSystemMenuRow(uint8_t index) {
 
 #else  // !VPSPANEL_HAS_DISPLAY
 
-TftDashboard::TftDashboard(MonitorService& monitor, ServerRegistry& registry)
-    : monitor_(monitor), registry_(registry) {}
+TftDashboard::TftDashboard(MonitorService& monitor, ServerRegistry& registry,
+                           UpgradeCheckService& upgradeService)
+    : monitor_(monitor), registry_(registry), upgradeService_(upgradeService) {}
 
 void TftDashboard::begin(const String& wifiSsid, const String& wifiPassword) {
   (void)wifiSsid;
