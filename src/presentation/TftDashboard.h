@@ -77,7 +77,7 @@ class TftDashboard {
 
  private:
 #if VPSPANEL_HAS_DISPLAY
-  static constexpr size_t kServersPerPage = 4;
+  static constexpr size_t kServersPerPage = 6;
   static constexpr size_t kSystemInfoRows = 11;
 
   enum class View : uint8_t {
@@ -118,6 +118,13 @@ class TftDashboard {
     int percent = -1;   // last rounded percentage, -1 when the metric has no data
     bool dim = false;   // painted in the suspect (warning) colour scheme
     bool valid = false; // false until this gauge has been painted
+  };
+
+  // Last painted header Wi-Fi icon state, so unchanged levels never touch SPI.
+  struct SignalCache {
+    uint8_t level = 0;
+    bool online = false;
+    bool valid = false;
   };
 
   struct CardCache {
@@ -296,6 +303,7 @@ class TftDashboard {
   std::map<String, GaugeValues> lastGauges_;
   TextField headerRight_;
   TextField headerTime_;
+  SignalCache headerSignal_;
   TextField footerLeft_;
   TextField footerPage_;
   TextField emptyUrl_;

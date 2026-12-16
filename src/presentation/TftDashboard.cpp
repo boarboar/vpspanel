@@ -33,19 +33,22 @@ namespace {
 constexpr int kHeaderH = 24;
 constexpr int kFooterY = 224;  // 16 px tall footer
 
-// Four cards share the space between header and footer. The tighter card and
-// gap keep all four visible on the 240 px tall panel.
+// Six cards share the space between header and footer. The gauge titles are
+// written inside the bars, so the card needs only the title row and the gauge
+// row and all six fit on the 240 px tall panel.
 constexpr int kCardX = 5;
 constexpr int kCardW = 310;
-constexpr int kCardH = 44;
-constexpr int kCardGap = 6;
-constexpr int kCardY0 = 28;
+constexpr int kCardH = 31;
+constexpr int kCardGap = 2;
+constexpr int kCardY0 = 27;
 
-// Usage gauges inside a card, relative to its top-left corner. The label row
-// and the bar both stay inside the 20 px body, so the tighter card still shows
-// all three gauges.
-constexpr int kGaugeLabelY = 21;
-constexpr int kGaugeY = 30;
+// Usage gauges inside a card, relative to its top-left corner. The gauge
+// titles sit over the bars ("CPU: 5%"), which removes the separate label row.
+constexpr int kCardTitleY = 2;
+constexpr int kCardMetaY = 6;
+constexpr int kCardBodyY = 18;
+constexpr int kCardBodyH = kCardH - 20;
+constexpr int kGaugeY = 19;
 constexpr int kGaugeH = 10;
 constexpr int kGaugeGap = 6;
 constexpr int kGaugeCount = 3;
@@ -63,6 +66,19 @@ constexpr int kCardPingW = 110;
 constexpr int kCardChipClearX = kCardW - 54;
 constexpr int kCardChipClearW = 44;
 
+// Header Wi-Fi signal icon: four bars growing from left to right. The icon is
+// right-aligned with a small margin, and the status text stops just before it.
+constexpr int kHeaderSignalLevels = 4;
+constexpr int kHeaderSignalBarW = 3;
+constexpr int kHeaderSignalBarGap = 2;
+constexpr int kHeaderSignalW =
+    kHeaderSignalLevels * kHeaderSignalBarW +
+    (kHeaderSignalLevels - 1) * kHeaderSignalBarGap;
+constexpr int kHeaderSignalX = kScreenW - 8 - kHeaderSignalW;
+constexpr int kHeaderSignalBottomY = 19;
+constexpr int kHeaderStatusClearX = kScreenW - 160;
+constexpr int kHeaderStatusRightX = kHeaderSignalX - 6;
+
 // Availability sits on the title row, right-aligned with the CPU gauge. The
 // value alone is shown because the label would leave too little room for the
 // server name; the colour and position identify it.
@@ -70,8 +86,9 @@ constexpr int kCardAvailabilityW = 26;
 constexpr int kCardNameMaxWidth =
     kGaugeWidth - kCardAvailabilityW - 6;
 
-static_assert(kGaugeLabelY >= 20, "gauge labels must stay below the title row");
-static_assert(kGaugeY + kGaugeH <= kCardH - 2, "usage gauges must fit inside a card");
+static_assert(kGaugeY >= kCardTitleY + 17, "gauge labels must stay below the title row");
+static_assert(kGaugeY + kGaugeH <= kCardH - 1, "usage gauges must fit inside a card");
+static_assert(kCardBodyY + kCardBodyH <= kCardH - 1, "card body must fit inside a card");
 static_assert(kCardNameMaxWidth >= 56, "the card title needs a usable width");
 static_assert(kCardPingX + kCardPingW <= kCardChipClearX,
               "the ping field must not overlap the SSH chip");
@@ -584,6 +601,14 @@ String formatWifiSignal() {
   return String(WiFi.RSSI()) + " dBm";
 }
 
+// Map the station RSSI to the four header icon levels: 1 = weak, 4 = excellent.
+int wifiSignalLevel(int rssi) {
+  if (rssi >= -60) return 4;
+  if (rssi >= -70) return 3;
+  if (rssi >= -80) return 2;
+  return 1;
+}
+
 // __DATE__ is "Mmm dd yyyy" with the day space-padded ("Dec  7 2026"). Collapse
 // the padding so the value fits comfortably next to its label.
 String formatBuildDate() {
@@ -747,13 +772,40 @@ void formatPingLong(const PingResult& ping, bool enabled, String& text, uint16_t
 constexpr uint16_t kGaugeUsed = rgb565(206, 61, 61);
 constexpr uint16_t kGaugeFree = rgb565(30, 145, 92);
 
+// Four-bar Wi-Fi signal icon in the header. Level 0 (offline) paints all bars
+// as inactive; otherwise the first `level` bars are coloured by quality.
+void drawWifiSignalIcon(TFT_eSPI& tft, int level, bool online) {
+  static const int kBarHeights[kHeaderSignalLevels] = {4, 7, 10, 13};
+
+  uint16_t activeColor = kOk;
+  if (level <= 1) {
+    activeColor = kErr;
+  } else if (level == 2) {
+    activeColor = kWarn;
+  }
+
+  // Clear the whole icon area first so a falling signal level removes the
+  // bars that are no longer lit.
+  tft.fillRect(kHeaderSignalX, kHeaderSignalBottomY - kBarHeights[kHeaderSignalLevels - 1],
+               kHeaderSignalW, kBarHeights[kHeaderSignalLevels - 1], kPanel);
+
+  for (int i = 0; i < kHeaderSignalLevels; ++i) {
+    const int barX = kHeaderSignalX + i * (kHeaderSignalBarW + kHeaderSignalBarGap);
+    const int barH = kBarHeights[i];
+    const bool active = online && i < level;
+    tft.fillRect(barX, kHeaderSignalBottomY - barH, kHeaderSignalBarW, barH,
+                 active ? activeColor : kLine);
+  }
+}
+
 // A pill-shaped usage gauge: the green track is the free part and the red
-// overlay is the used part. The percentage is written on top in white, so it
-// stays readable over either colour. `percent` < 0 means "no data". `dim`
-// keeps the gauge in place while a host is merely suspect (one or two failed
-// SSH polls), so the warning-coloured state chip stays the strongest signal.
-void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int percent,
-                    bool dim) {
+// overlay is the used part. The title and percentage are written on top in
+// white ("CPU: 5%"), so they stay readable over either colour. `percent` < 0
+// means "no data". `dim` keeps the gauge in place while a host is merely
+// suspect (one or two failed SSH polls), so the warning-coloured state chip
+// stays the strongest signal.
+void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, const char* label,
+                    int percent, bool dim) {
   const int radius = height / 2;
 
   const uint16_t textColor = dim ? kMuted : kText;
@@ -763,10 +815,12 @@ void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int perc
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(textColor);
 
+  const String prefix = String(label) + ": ";
+
   if (percent < 0) {
     tft.fillRoundRect(x, y, width, height, radius, kPanel2);
     tft.drawRoundRect(x, y, width, height, radius, kLine);
-    tft.drawString("n/a", x + width / 2, y + height / 2, 1);
+    tft.drawString(prefix + "n/a", x + width / 2, y + height / 2, 1);
     tft.setTextDatum(TL_DATUM);
     return;
   }
@@ -782,7 +836,7 @@ void drawUsageGauge(TFT_eSPI& tft, int x, int y, int width, int height, int perc
   }
 
   tft.drawRoundRect(x, y, width, height, radius, kLine);
-  tft.drawString(String(percent) + "%", x + width / 2, y + height / 2, 1);
+  tft.drawString(prefix + String(percent) + "%", x + width / 2, y + height / 2, 1);
   tft.setTextDatum(TL_DATUM);
 }
 
@@ -1201,6 +1255,7 @@ void TftDashboard::ensureChrome() {
 
   headerRight_.valid = false;
   headerTime_.valid = false;
+  headerSignal_ = SignalCache{};
   footerLeft_.valid = false;
   footerPage_.valid = false;
   chromeDrawn_ = true;
@@ -1210,16 +1265,23 @@ void TftDashboard::updateHeader() {
   const String ip = WiFi.localIP().toString();
   const bool online = WiFi.status() == WL_CONNECTED && ip != "0.0.0.0";
 
-  // The right-hand header field carries the address and, while associated, the
-  // live signal strength so link problems are visible without opening a menu.
-  const String status =
-      online ? (ip + " " + formatWifiSignal()) : String("WiFi offline");
-
   drawField(headerTime_, formatClockTime(), 104, 4, 2, kText, kScreenW - 148);
-  // The clock ends near x=158, so the right field has the remaining 152 px and
-  // can hold the longest IPv4 address plus a "-100 dBm" reading.
-  drawRightField(headerRight_, status, kScreenW - 8, 8, kScreenW - 160, 152, 1,
+  // The right-hand header field carries the address (or the offline notice)
+  // and the Wi-Fi signal icon so link problems are visible without opening a
+  // menu. The clock ends near x=158, so the text field still fits the longest
+  // IPv4 address next to the icon.
+  drawRightField(headerRight_, online ? ip : String("WiFi offline"), kHeaderStatusRightX,
+                 8, kHeaderStatusClearX, kHeaderStatusRightX - kHeaderStatusClearX, 1,
                  online ? kMuted : kErr);
+
+  const int level = online ? wifiSignalLevel(WiFi.RSSI()) : 0;
+  if (!headerSignal_.valid || headerSignal_.level != level ||
+      headerSignal_.online != online) {
+    drawWifiSignalIcon(tft_, level, online);
+    headerSignal_.level = static_cast<uint8_t>(level);
+    headerSignal_.online = online;
+    headerSignal_.valid = true;
+  }
 }
 
 void TftDashboard::updateFooter(size_t pages) {
@@ -1314,24 +1376,25 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
     // readable instead; the full endpoint is on the detail screen.
     title = ellipsize(tft_, server.displayName(), 2, kCardNameMaxWidth);
   }
-  drawField(cache.name, title, x + 10, y + 4, 2, kText, x + 10 + kCardNameMaxWidth);
+  drawField(cache.name, title, x + 10, y + kCardTitleY, 2, kText,
+            x + 10 + kCardNameMaxWidth);
 
   const float availability = metrics.availabilityPercent();
   const int availabilityRight = x + 10 + kGaugeWidth;
   drawRightField(cache.availability, formatAvailability(availability), availabilityRight,
-                 y + 8, availabilityRight - kCardAvailabilityW, kCardAvailabilityW, 1,
-                 availabilityColor(availability));
+                 y + kCardMetaY, availabilityRight - kCardAvailabilityW,
+                 kCardAvailabilityW, 1, availabilityColor(availability));
 
   String pingText;
   uint16_t pingColor = kMuted;
   formatPingShort(snapshot.ping, server.enabled, pingText, pingColor);
-  drawField(cache.ping, pingText, x + kCardPingX, y + 8, 1, pingColor,
+  drawField(cache.ping, pingText, x + kCardPingX, y + kCardMetaY, 1, pingColor,
             x + kCardPingX + kCardPingW);
 
   const HealthLevel sshLevel = healthLevel(server.enabled, metrics.valid, metrics.ok,
                                            metrics.everSucceeded, metrics.consecutiveFailures);
-  drawRightField(cache.chip, sshLabel(sshLevel), x + kCardW - 10, y + 8, x + kCardChipClearX,
-                 kCardChipClearW, 1, healthColor(sshLevel));
+  drawRightField(cache.chip, sshLabel(sshLevel), x + kCardW - 10, y + kCardMetaY,
+                 x + kCardChipClearX, kCardChipClearW, 1, healthColor(sshLevel));
 
   // ---- body: layout may change between waiting/error/metrics -------------
   // The first failures keep the gauges on screen (dimmed) so the card still
@@ -1347,7 +1410,7 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
     // Different widgets will occupy the body, so clear it once. This only
     // happens on real state changes (first data, error start/end), not on
     // every refresh.
-    tft_.fillRect(x + 6, y + 20, kCardW - 12, kCardH - 24, kPanel);
+    tft_.fillRect(x + 6, y + kCardBodyY, kCardW - 12, kCardBodyH, kPanel);
     cache.layout = layout;
     cache.note.valid = false;
     cache.error.valid = false;
@@ -1356,20 +1419,19 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
 
   if (layout == CardLayout::Waiting) {
     const String note = server.enabled ? "waiting for first poll..." : "polling is paused";
-    drawField(cache.note, note, x + 10, y + 22, 2, kMuted, x + kCardW - 10);
+    drawField(cache.note, note, x + 10, y + kCardBodyY + 3, 1, kMuted, x + kCardW - 10);
     return;
   }
 
   if (layout == CardLayout::Error) {
     const uint16_t errorColor = healthColor(sshLevel);
-    if (!cache.error.valid || cache.error.text != metrics.error ||
+    const String errorText = ellipsize(tft_, metrics.error, 1, kCardW - 20);
+    if (!cache.error.valid || cache.error.text != errorText ||
         cache.error.color != errorColor) {
       // A longer previous message must not leave fragments behind.
-      tft_.fillRect(x + 6, y + 20, kCardW - 12, kCardH - 24, kPanel);
-      drawWrapped(tft_, metrics.error, x + 10, y + 22, x + kCardW - 10, 2, errorColor, kPanel);
-      cache.error.text = metrics.error;
-      cache.error.color = errorColor;
-      cache.error.valid = true;
+      tft_.fillRect(x + 6, y + kCardBodyY, kCardW - 12, kCardBodyH, kPanel);
+      drawField(cache.error, errorText, x + 10, y + kCardBodyY + 3, 1, errorColor,
+                x + kCardW - 10);
     }
     return;
   }
@@ -1394,12 +1456,8 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
     if (gauge.valid && gauge.percent == percent && gauge.dim == suspect) continue;
 
     const int gaugeX = x + 10 + i * (kGaugeWidth + kGaugeGap);
-    if (!gauge.valid || gauge.dim != suspect) {
-      tft_.setTextDatum(TL_DATUM);
-      tft_.setTextColor(suspect ? dimRgb565(kMuted, 70) : kMuted, kPanel);
-      tft_.drawString(kGaugeLabels[i], gaugeX, y + kGaugeLabelY, 1);
-    }
-    drawUsageGauge(tft_, gaugeX, y + kGaugeY, kGaugeWidth, kGaugeH, percent, suspect);
+    drawUsageGauge(tft_, gaugeX, y + kGaugeY, kGaugeWidth, kGaugeH, kGaugeLabels[i],
+                   percent, suspect);
     gauge.percent = percent;
     gauge.dim = suspect;
     gauge.valid = true;
@@ -2129,6 +2187,7 @@ void TftDashboard::invalidateDashboard() {
   emptyDrawn_ = false;
   headerRight_ = TextField{};
   headerTime_ = TextField{};
+  headerSignal_ = SignalCache{};
   footerLeft_ = TextField{};
   footerPage_ = TextField{};
   emptyUrl_ = TextField{};

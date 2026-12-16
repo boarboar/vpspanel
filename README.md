@@ -39,7 +39,7 @@ independent schedule.
   attempt to the serial console, and restores mDNS and the web listener once an
   IP address is available again.
 - Serial console keeps printing poll results, so headless use still works.
-- Optional **TJCTM24024-SPI (ILI9341) TFT dashboard**: four server cards per
+- Optional **TJCTM24024-SPI (ILI9341) TFT dashboard**: six server cards per
   page, automatic paging, Wi-Fi/IP status and poll age. The display can be
   compiled out.
 - Three buttons (**A/B/C**) on the TFT build: select a card, open its detail
@@ -160,13 +160,14 @@ expose the device on a trusted network.
 The firmware can drive a 2.4" 240x320 ILI9341 SPI module (TJCTM24024-SPI) as a
 local dashboard. It renders the same `MonitorService` snapshots as the web page:
 
-- Header: title, the device IP with the live Wi-Fi signal strength
-  (`192.168.1.50 -67 dBm`), or `WiFi offline`.
-- Four server cards per page: name with `host:port` in brackets, ping state and
+- Header: title, the device IP and a four-bar Wi-Fi signal strength icon (weak
+  to excellent), or `WiFi offline`.
+- Six server cards per page: name with `host:port` in brackets, ping state and
   RTT (`OK 12ms` / `DOWN`), the rolling one hour average RTT in round brackets
   (`OK 12ms (14ms)`), state chip (`OK` / `ERROR` / `WAIT`), and
   three usage gauges for CPU, memory and disk. Each gauge fills red for the used
-  part and green for the free part, with the percentage written on it in white.
+  part and green for the free part, with its title and percentage written on it
+  in white (`CPU: 5%`).
   The title row also shows SSH **availability** since boot (successful polls
   divided by all poll attempts), right-aligned with the CPU gauge: red below
   50%, yellow from 50% to 95% and green above 95%.
@@ -189,7 +190,7 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   internal RTC is synchronised from NTP every hour; the timezone is editable on
   the web **Settings → Preferences** page and is applied to the clock
   immediately.
-- With more than four servers the view rotates to the next page every 7 s;
+- With more than six servers the view rotates to the next page every 7 s;
   values refresh every second (or immediately when a new poll cycle completes).
 - The panel is initialised before the Wi-Fi association and shows a splash
   screen with the SSID it is about to join, so it is never blank during boot.
