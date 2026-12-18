@@ -22,7 +22,10 @@ independent schedule.
   TCP sessions; the cards reflow to a single column on a phone.
 - The server list is managed at `http://<device-ip>/servers`, and polling
   preferences plus backup/restore live on a separate `http://<device-ip>/settings`
-  page.
+  page. Each server has an opt-in **Check for upgrades** switch (off by default)
+  that controls whether the on-device and automatic upgrade checks are allowed
+  for that host. Results are shown on the TFT and web dashboard (blue `U` for an
+  available Linux image upgrade, package count in the server info).
 - Download a JSON **configuration backup** and restore it from the web UI. The
   backup includes the server list with SSH passwords and all polling/timezone
   settings, but not Wi-Fi credentials. Restore asks for confirmation first.
@@ -106,6 +109,13 @@ last measurement and are skipped by the poller. The dashboard lists only
 enabled servers; paused hosts remain on the **Servers** page so they can be
 re-enabled.
 
+Each server also has an **Allow "Check for upgrades" from the device** checkbox
+on the **Servers** page. It is off by default and is saved with the rest of the
+server configuration (including backups). The checkbox carries the same warning
+shown by the device dialog: the check is implemented for the APT package manager
+only, assumes the SSH user is a sudoer, can take some time, and never upgrades
+any packages.
+
 The dashboard uses the same failure tolerance as the TFT panel: after a
 successful poll, the first two consecutive SSH or ping failures keep the `OK`
 label but turn it yellow and then orange; the third failure changes it to
@@ -181,11 +191,11 @@ local dashboard. It renders the same `MonitorService` snapshots as the web page:
   Paused servers are omitted from the panel (they stay visible on the web
   Servers page), so they never take a card, a page slot or a selection stop.
 - Footer: both poll intervals (`ssh 60s / ping 15s`), `polling...`/`pinging...`
-  or the age of the last SSH cycle, `page x/y`, and a yellow SSH-poll progress
-  bar at the right end. The bar is the same width as the card gauges, fits the
-  footer line height, and shows per-server progress only while an SSH poll is
-  running. It is reset to empty when that poll session finishes; ping cycles do
-  not affect it.
+  or the age of the last SSH cycle, `page x/y`, and a progress bar at the right
+  end. The bar is the same width as the card gauges, fits the footer line
+  height, and is yellow during an SSH metrics poll and blue during an automatic
+  upgrade poll. It is reset to empty when that poll session finishes; ping
+  cycles do not affect it.
 - Header: current local time (`HH:MM:SS`) next to the IP address. The ESP32
   internal RTC is synchronised from NTP every hour; the timezone is editable on
   the web **Settings → Preferences** page and is applied to the clock
@@ -213,6 +223,11 @@ The **Service** action on the detail screen opens a small menu with **Back** and
 for upgrades** opens a confirmation dialog; **Cancel** is selected by default
 and **Proceed** starts the check.
 
+The upgrade check must first be allowed for that server from the web
+**Servers** page (**Allow "Check for upgrades" from the device**, off by
+default). If it is off, selecting **Check for upgrades** on the device rejects
+the command and tells the user to enable the option in the web interface.
+
 The check is read-only and currently implemented for APT only. It runs on the
 shared SSH task using the same login credentials as the metrics poller, feeds
 the saved password to `sudo -S` over the SSH channel's stdin, and executes:
@@ -235,6 +250,20 @@ minute or two; the progress screen stays responsive while it runs and the
 regular SSH poll is skipped until it finishes. Failures (bad sudo password,
 missing APT, lock held by another package manager, network error) are shown on
 the result screen.
+
+Servers with **Allow "Check for upgrades" from the device** enabled are also
+checked automatically:
+
+- after the second SSH poll following device boot;
+- once a day at midnight local time.
+
+The latest result is kept per server. On the TFT dashboard a blue `U` appears
+before the SSH status on the server card when a Linux image upgrade is
+available, and the detail screen's **INFO** section shows the package count and
+whether the Linux image is among them (for example `UPG: 3 pkgs (Linux)`). The
+web dashboard shows the same package count and Linux image flag plus the blue
+`U` badge. While an automatic upgrade poll is running, the footer progress bar
+is blue instead of the yellow used by a regular SSH metrics poll.
 
 ### Poll log
 

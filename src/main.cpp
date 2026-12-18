@@ -57,11 +57,11 @@ NvsWifiCredentialStore wifiCredentials;
 ServerRegistry registry(serverStore);
 SshMetricsProvider metricsProvider;
 SshUpgradeChecker upgradeChecker;
-UpgradeCheckService upgradeService(upgradeChecker);
+UpgradeCheckService upgradeService(upgradeChecker, registry);
 PingProvider pingProvider;
 MonitorService monitor(registry, metricsProvider, pingProvider);
 ConsoleView consoleView;
-WebDashboard webDashboard(registry, monitor);
+WebDashboard webDashboard(registry, monitor, upgradeService);
 TftDashboard tftDashboard(monitor, registry, upgradeService);
 StatusLed statusLed;
 
@@ -343,11 +343,14 @@ void pollTask(void*) {
 
     // Do not start a new poll while the user is in the Wi-Fi setup screen: the
     // SSH connection would compete with the display for the radio/CPU.
-    if (!tftDashboard.isSetupOpen()) {
-      if (WiFi.status() == WL_CONNECTED && pollNotBeforeMs == 0 &&
-          monitor.pollDue()) {
+    if (!tftDashboard.isSetupOpen() && WiFi.status() == WL_CONNECTED) {
+      if (pollNotBeforeMs == 0 && monitor.pollDue()) {
         monitor.pollAll();
+        upgradeService.noteSshPollFinished();
       }
+      // Runs after the second SSH poll and once per local calendar day at
+      // midnight for every enabled server with upgrade checks allowed.
+      upgradeService.scheduleAutomatic();
     }
     vTaskDelay(pdMS_TO_TICKS(200));
   }

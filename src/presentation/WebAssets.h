@@ -34,6 +34,7 @@ tr:last-child td{border-bottom:none}
 .chip.warn2{background:rgba(255,150,60,.14);color:var(--warn2)}
 .chip.err{background:rgba(255,107,107,.14);color:var(--err)}
 .chip.idle{background:rgba(147,161,189,.14);color:var(--muted)}
+.chip.accent{background:rgba(77,163,255,.16);color:var(--accent)}
 .muted{color:var(--muted)}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;
   overflow-wrap:anywhere}
@@ -70,6 +71,10 @@ tr:last-child td{border-bottom:none}
 .metric .s{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 .metric .bar{height:4px;min-width:0;margin-top:5px}
+.upgrade-line{font-size:12px;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.upgrade-line.accent{color:var(--accent);font-weight:600}
+.upgrade-line.muted{color:var(--muted)}
+.upgrade-line.err-text{max-width:none}
 .srv-foot{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;
   font-size:11px;color:var(--muted);min-width:0}
 .srv-foot .cpu-info{flex:1;min-width:0;white-space:nowrap;overflow:hidden;
@@ -89,6 +94,10 @@ label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--mute
 input,select{background:#0d1320;border:1px solid var(--line);border-radius:8px;
   color:var(--text);padding:8px 10px;font:inherit;font-size:14px;width:100%}
 input:focus,select:focus{outline:2px solid rgba(77,163,255,.35);border-color:var(--accent)}
+label.check{grid-column:1/-1}
+.check-head{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--text)}
+.check-head input{width:auto;margin:0;flex:0 0 auto}
+.check .warning{color:var(--warn1);font-size:12px}
 .form-actions{grid-column:1/-1;display:flex;gap:12px;align-items:center}
 .msg{padding:10px 14px;border-radius:10px;margin-bottom:14px;
   background:rgba(77,163,255,.12);border:1px solid rgba(77,163,255,.35)}
@@ -510,6 +519,32 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
     return node;
   }
 
+  function upgradeSummary(server) {
+    if (!server.allowUpgradeCheck) {
+      return {text: 'Upgrades: off', cls: ' muted'};
+    }
+    if (!server.upgradeKnown) {
+      return {text: 'Upgrades: not checked yet', cls: ' muted'};
+    }
+    if (!server.upgradeOk) {
+      return {
+        text: 'Upgrades: check failed',
+        cls: ' err-text',
+        title: server.upgradeError || ''
+      };
+    }
+    var packages = isNumber(server.upgradePackages)
+                       ? Math.max(0, Math.round(server.upgradePackages))
+                       : 0;
+    var text = 'Upgrades: ' + packages +
+               (packages === 1 ? ' package' : ' packages');
+    if (server.upgradeLinux) text += ' \u00b7 Linux image';
+    return {
+      text: text,
+      cls: (packages > 0 || server.upgradeLinux) ? ' accent' : ''
+    };
+  }
+
   function addErrors(card, server, ssh, ping) {
     if (!server.enabled) return;
     var lines = [];
@@ -606,6 +641,10 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
     identity.appendChild(el('div', 'srv-host', server.host + ':' + server.port));
 
     var badges = el('div', 'badges');
+    if (server.allowUpgradeCheck && server.upgradeLinux) {
+      badges.appendChild(chip('accent', 'U',
+                              'Linux image upgrade available'));
+    }
     badges.appendChild(chip(ssh.cls, 'SSH ' + ssh.label,
                             'SSH poll status' +
                             (ssh.failures > 0 ? ' (' + ssh.failures + ' failed)' : '')));
@@ -641,6 +680,11 @@ inline const char kDashboardHtml[] PROGMEM = R"HTML(
                                        : '\u2014',
                                    'sessions', null));
     card.appendChild(metrics);
+
+    var upgrade = upgradeSummary(server);
+    var upgradeLine = el('div', 'upgrade-line' + upgrade.cls, upgrade.text);
+    if (upgrade.title) upgradeLine.title = upgrade.title;
+    card.appendChild(upgradeLine);
 
     var foot = el('div', 'srv-foot');
     var cpuInfo = el('span', 'cpu-info mono', cpuInfoText(server));

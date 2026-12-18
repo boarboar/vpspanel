@@ -5,13 +5,15 @@
 
 #include "domain/MonitorService.h"
 #include "domain/ServerRegistry.h"
+#include "domain/UpgradeCheckService.h"
 
 // Presentation adapter: HTTP dashboard, server management, settings, firmware
 // upload and JSON API. It only translates HTTP <-> domain calls; no polling
 // logic lives here.
 class WebDashboard {
  public:
-  WebDashboard(ServerRegistry& registry, MonitorService& monitor, uint16_t port = 80);
+  WebDashboard(ServerRegistry& registry, MonitorService& monitor,
+               UpgradeCheckService& upgradeService, uint16_t port = 80);
 
   void begin();
   void handle();
@@ -47,6 +49,7 @@ class WebDashboard {
   WebServer server_;
   ServerRegistry& registry_;
   MonitorService& monitor_;
+  UpgradeCheckService& upgradeService_;
   bool firmwareUploadStarted_ = false;
   bool rebootPending_ = false;
 };

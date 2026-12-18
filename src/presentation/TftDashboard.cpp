@@ -1285,13 +1285,17 @@ void TftDashboard::updateHeader() {
 }
 
 void TftDashboard::updateFooter(size_t pages) {
-  const uint16_t color =
-      (monitor_.isPolling() || monitor_.isPinging()) ? kWarn : (selecting_ ? kSelected : kMuted);
+  const bool upgradePolling = upgradeService_.isBusy();
+  const uint16_t color = upgradePolling
+                             ? kAccent
+                             : ((monitor_.isPolling() || monitor_.isPinging())
+                                    ? kWarn
+                                    : (selecting_ ? kSelected : kMuted));
 
-  // The SSH poll progress bar occupies the right end of the footer, matching
-  // the width of the card gauges. It shows the per-server progress of an active
-  // SSH poll only and stays empty between polls (ping cycles never drive it).
-  // The page indicator moves just to its left.
+  // The progress bar occupies the right end of the footer, matching the width
+  // of the card gauges. An automatic upgrade poll paints it blue; a regular
+  // SSH metrics poll paints it yellow. Ping cycles never drive it. The page
+  // indicator moves just to its left.
   constexpr int kPollBarH = 8;  // font 1 line height
   const int barX = kScreenW - 8 - kGaugeWidth;
   const int barY = kFooterY + 4;
@@ -1308,11 +1312,15 @@ void TftDashboard::updateFooter(size_t pages) {
   drawRightField(footerPage_, label, pageRight, kFooterY + 4, pageClearX, 26, 1, kMuted);
 
   float progress = 0.0f;
-  if (monitor_.isPolling()) {
+  uint16_t barColor = kYellow;
+  if (upgradePolling) {
+    progress = upgradeService_.progress();
+    barColor = kAccent;
+  } else if (monitor_.isPolling()) {
     // Only an active SSH poll drives the bar; ping cycles never touch it.
     progress = monitor_.pollProgress();
   }
-  drawBar(tft_, barX, barY, kGaugeWidth, kPollBarH, progress * 100.0f, kYellow);
+  drawBar(tft_, barX, barY, kGaugeWidth, kPollBarH, progress * 100.0f, barColor);
 }
 
 void TftDashboard::drawCardChrome(int x, int y, bool selected) {
@@ -1393,6 +1401,18 @@ void TftDashboard::renderCard(const MonitorService::Snapshot& snapshot, size_t s
 
   const HealthLevel sshLevel = healthLevel(server.enabled, metrics.valid, metrics.ok,
                                            metrics.everSucceeded, metrics.consecutiveFailures);
+
+  UpgradeCheckResult upgrade;
+  const bool upgradeKnown = upgradeService_.resultFor(server.id, upgrade);
+  const bool linuxUpgrade = server.allowUpgradeCheck && upgradeKnown &&
+                            upgrade.status == UpgradeCheckResult::Status::Ok &&
+                            upgrade.linuxImage;
+  const int upgradeRightX = x + kCardChipClearX - 2;
+  const int upgradeClearX = x + kCardPingX + kCardPingW;
+  drawRightField(cache.upgradeFlag, linuxUpgrade ? "U" : "", upgradeRightX,
+                 y + kCardMetaY, upgradeClearX, upgradeRightX - upgradeClearX, 1,
+                 kAccent);
+
   drawRightField(cache.chip, sshLabel(sshLevel), x + kCardW - 10, y + kCardMetaY,
                  x + kCardChipClearX, kCardChipClearW, 1, healthColor(sshLevel));
 
@@ -1550,6 +1570,7 @@ String TftDashboard::footerText() const {
   String text = "ssh " + String(settings.sshIntervalSec) + "s / ping " +
                 String(settings.pingIntervalSec) + "s";
 
+  if (upgradeService_.isBusy()) return text + " | checking upgrades...";
   if (monitor_.isPolling()) return text + " | polling...";
   if (monitor_.isPinging()) return text + " | pinging...";
 
@@ -2502,7 +2523,26 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
       break;
   }
 
-  // Two columns: SSH and ping share the first row, TCP sessions sit below SSH.
+  UpgradeCheckResult upgrade;
+  const bool upgradeKnown = upgradeService_.resultFor(server.id, upgrade);
+  String upgradeInfo;
+  uint16_t upgradeInfoColor = kMuted;
+  if (!server.allowUpgradeCheck) {
+    upgradeInfo = "UPG: off";
+  } else if (!upgradeKnown) {
+    upgradeInfo = "UPG: n/a";
+  } else if (upgrade.status != UpgradeCheckResult::Status::Ok) {
+    upgradeInfo = "UPG: failed";
+    upgradeInfoColor = kErr;
+  } else {
+    upgradeInfo = "UPG: " + String(static_cast<unsigned long>(upgrade.packageCount)) +
+                  (upgrade.packageCount == 1 ? " pkg" : " pkgs");
+    if (upgrade.linuxImage) upgradeInfo += " (Linux)";
+    upgradeInfoColor = (upgrade.packageCount > 0 || upgrade.linuxImage) ? kAccent : kText;
+  }
+
+  // Two columns: SSH and ping share the first row, TCP sessions and the latest
+  // upgrade check share the second.
   drawField(detail_.info,
             ellipsize(tft_, sshInfo, 1, kDetailInfoColumn1End - 10), 10,
             kDetailInfoLine1Y, 1, sshInfoColor, kDetailInfoColumn1End);
@@ -2513,6 +2553,10 @@ void TftDashboard::renderDetail(const MonitorService::Snapshot& snapshot) {
   drawField(detail_.tcpInfo,
             ellipsize(tft_, tcpInfo, 1, kDetailInfoColumn1End - 10), 10,
             kDetailInfoLine2Y, 1, tcpInfoColor, kDetailInfoColumn1End);
+  drawField(detail_.upgradeInfo,
+            ellipsize(tft_, upgradeInfo, 1, kDetailInfoColumn2End - kDetailInfoColumn2X),
+            kDetailInfoColumn2X, kDetailInfoLine2Y, 1, upgradeInfoColor,
+            kDetailInfoColumn2End);
 
   tft_.endWrite();
 }
@@ -2659,9 +2703,22 @@ void TftDashboard::activateServiceMenu() {
     case kServiceBack:
       closeServiceMenu();
       break;
-    case kServiceCheck:
+    case kServiceCheck: {
+      ServerConfig server;
+      if (registry_.find(detailId_, server) && !server.allowUpgradeCheck) {
+        upgradeResult_ = UpgradeCheckResult{};
+        upgradeResult_.status = UpgradeCheckResult::Status::Error;
+        upgradeResult_.error =
+            "Upgrade check is disabled for this server. Enable \"Check for upgrades\" "
+            "in the web interface on the Servers page.";
+        view_ = View::UpgradeResult;
+        upgradeResultDrawn_ = false;
+        Serial.println(F("Service: upgrade check rejected (disabled in web UI)"));
+        break;
+      }
       openUpgradeConfirm();
       break;
+    }
     default:
       break;
   }
@@ -2744,6 +2801,18 @@ void TftDashboard::startUpgradeCheck() {
     upgradeResult_.error = "Server is no longer configured";
     view_ = View::UpgradeResult;
     upgradeResultDrawn_ = false;
+    return;
+  }
+
+  if (!server.allowUpgradeCheck) {
+    upgradeResult_ = UpgradeCheckResult{};
+    upgradeResult_.status = UpgradeCheckResult::Status::Error;
+    upgradeResult_.error =
+        "Upgrade check is disabled for this server. Enable \"Check for upgrades\" "
+        "in the web interface on the Servers page.";
+    view_ = View::UpgradeResult;
+    upgradeResultDrawn_ = false;
+    Serial.println(F("Service: upgrade check rejected (disabled in web UI)"));
     return;
   }
 

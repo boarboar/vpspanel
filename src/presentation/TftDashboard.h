@@ -134,6 +134,7 @@ class TftDashboard {
     CardLayout layout = CardLayout::None;
     TextField name;
     TextField chip;
+    TextField upgradeFlag;   // blue "U" before the SSH chip for a Linux image
     TextField ping;          // "OK 12ms" / "DOWN"
     TextField availability;  // "AVAIL 99%" / "AVAIL n/a"
     GaugeCache gauges[3];    // CPU, MEM, DISK
@@ -169,6 +170,7 @@ class TftDashboard {
     TextField avgRtt;    // rolling one hour average RTT
     TextField uptime;    // server uptime, shown next to the server name
     TextField tcpInfo;   // established TCP sessions from ss
+    TextField upgradeInfo;  // package count / Linux image upgrade state
     int cpuBarFilled = -1;
     uint16_t cpuBarColor = 0;
     int barFilled = -1;

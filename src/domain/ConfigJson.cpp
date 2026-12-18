@@ -75,6 +75,7 @@ void write(JsonDocument& doc, const AppSettings& settings,
     obj["user"] = server.user;
     obj["password"] = server.password;
     obj["enabled"] = server.enabled;
+    obj["allowUpgradeCheck"] = server.allowUpgradeCheck;
   }
 }
 
@@ -194,6 +195,15 @@ bool parse(const String& payload, AppSettings& settings, std::vector<ServerConfi
         return false;
       }
       server.enabled = enabled.as<bool>();
+    }
+
+    JsonVariant allowUpgradeCheck = obj["allowUpgradeCheck"];
+    if (!allowUpgradeCheck.isNull()) {
+      if (!allowUpgradeCheck.is<bool>()) {
+        error = "Server upgrade check flag must be true or false";
+        return false;
+      }
+      server.allowUpgradeCheck = allowUpgradeCheck.as<bool>();
     }
 
     servers.push_back(server);

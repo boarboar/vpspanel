@@ -57,6 +57,8 @@ bool NvsServerStore::load(AppSettings& settings, std::vector<ServerConfig>& serv
     server.user = obj["user"].as<String>();
     server.password = obj["password"].as<String>();
     server.enabled = obj["enabled"].isNull() ? true : obj["enabled"].as<bool>();
+    server.allowUpgradeCheck =
+        obj["allowUpgradeCheck"].isNull() ? false : obj["allowUpgradeCheck"].as<bool>();
     servers.push_back(server);
   }
 

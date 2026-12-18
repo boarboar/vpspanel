@@ -11,6 +11,9 @@ struct ServerConfig {
   String user;      // SSH login
   String password;  // SSH password (stored in NVS, see README)
   bool enabled = true;
+  // Opt-in for the on-device "Check for upgrades" command. Off by default and
+  // controlled from the web Servers page.
+  bool allowUpgradeCheck = false;
 
   String displayName() const {
     return name.length() > 0 ? name : host;

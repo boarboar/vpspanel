@@ -14,7 +14,7 @@
 // document.
 namespace ConfigJson {
 
-constexpr uint16_t kSchemaVersion = 2;
+constexpr uint16_t kSchemaVersion = 3;
 constexpr size_t kMaxServers = 16;  // keep in sync with ServerRegistry::kMaxServers
 constexpr size_t kMaxPayloadBytes = 32 * 1024;
 

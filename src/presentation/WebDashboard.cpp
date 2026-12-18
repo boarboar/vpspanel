@@ -85,10 +85,27 @@ String enabledSelect(bool enabled) {
   return html;
 }
 
+String upgradeCheckField(bool enabled) {
+  String html = F(
+      "<label class=\"check\"><span class=\"check-head\">"
+      "<input type=\"checkbox\" name=\"allowUpgradeCheck\" value=\"1\"");
+  if (enabled) html += F(" checked");
+  html += F(
+      "><span>Allow \"Check for upgrades\" from the device</span></span>"
+      "<span class=\"warning\">Warning: This function is implemented for apt pkg "
+      "manager only. It's assumed that this user is sudoer. It will take time. "
+      "No packages will be upgraded.</span></label>");
+  return html;
+}
+
 }  // namespace
 
-WebDashboard::WebDashboard(ServerRegistry& registry, MonitorService& monitor, uint16_t port)
-    : server_(port), registry_(registry), monitor_(monitor) {}
+WebDashboard::WebDashboard(ServerRegistry& registry, MonitorService& monitor,
+                           UpgradeCheckService& upgradeService, uint16_t port)
+    : server_(port),
+      registry_(registry),
+      monitor_(monitor),
+      upgradeService_(upgradeService) {}
 
 void WebDashboard::begin() {
   server_.on("/", HTTP_GET, [this]() { handleDashboard(); });
@@ -172,7 +189,7 @@ void WebDashboard::handleServersPage() {
     content += F("<div class=\"empty\">No servers yet. Add one below.</div>");
   } else {
     content += F("<table><thead><tr><th>Server</th><th>User</th><th>State</th>"
-                 "<th>Actions</th></tr></thead><tbody>");
+                 "<th>Upgrade check</th><th>Actions</th></tr></thead><tbody>");
     for (const auto& server : servers) {
       content += F("<tr><td data-label=\"Server\"><div class=\"mono\">");
       content += htmlEscape(server.displayName());
@@ -182,6 +199,8 @@ void WebDashboard::handleServersPage() {
       content += htmlEscape(server.user);
       content += F("</td><td data-label=\"State\"><span class=\"chip ");
       content += server.enabled ? F("ok\">Enabled") : F("idle\">Paused");
+      content += F("</span></td><td data-label=\"Upgrade check\"><span class=\"chip ");
+      content += server.allowUpgradeCheck ? F("ok\">On") : F("idle\">Off");
       content += F("</span></td><td data-label=\"Actions\"><div class=\"actions\"><a href=\"/servers/edit?id=");
       content += urlEncode(server.id);
       content += F("\">Edit</a>"
@@ -221,6 +240,7 @@ void WebDashboard::handleServersPage() {
   content += textField("SSH password", "password", "", isEdit ? "(unchanged)" : "", "password",
                        "maxlength=\"128\" autocomplete=\"new-password\"");
   content += enabledSelect(isEdit ? editing.enabled : true);
+  content += upgradeCheckField(isEdit ? editing.allowUpgradeCheck : false);
   content += F("<div class=\"form-actions\"><button type=\"submit\">");
   content += isEdit ? F("Save changes") : F("Add server");
   content += F("</button>");
@@ -278,6 +298,7 @@ void WebDashboard::handleSaveServer() {
   server.user = server_.arg("user");
   server.password = server_.arg("password");
   server.enabled = server_.arg("enabled") != "0";
+  server.allowUpgradeCheck = server_.arg("allowUpgradeCheck") == "1";
 
   const long port = server_.arg("port").toInt();
 
@@ -506,6 +527,17 @@ void WebDashboard::handleApiMetrics() {
     obj["host"] = snapshot.server.host;
     obj["port"] = snapshot.server.port;
     obj["enabled"] = snapshot.server.enabled;
+    obj["allowUpgradeCheck"] = snapshot.server.allowUpgradeCheck;
+    UpgradeCheckResult upgrade;
+    const bool upgradeKnown = upgradeService_.resultFor(snapshot.server.id, upgrade);
+    const bool upgradeOk =
+        upgradeKnown && upgrade.status == UpgradeCheckResult::Status::Ok;
+    obj["upgradeKnown"] = upgradeKnown;
+    obj["upgradeOk"] = upgradeOk;
+    obj["upgradePackages"] = upgradeOk ? upgrade.packageCount : 0;
+    obj["upgradeLinux"] =
+        upgradeOk && snapshot.server.allowUpgradeCheck && upgrade.linuxImage;
+    obj["upgradeError"] = upgradeKnown ? upgrade.error : String();
     obj["valid"] = metrics.valid;
     obj["ok"] = metrics.ok;
     obj["everSucceeded"] = metrics.everSucceeded;
